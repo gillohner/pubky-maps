@@ -11,4 +11,10 @@ class LongestWordTest {
         assertEquals(listOf("Rudolf-Brun-Brücke."), splitBreakableWords("Rudolf-Brun-Brücke."))
         assertEquals(listOf("U", "Turmstr.", "Pos.\u00A04"), splitBreakableWords(" U\tTurmstr.\nPos.\u00A04 "))
     }
+
+    @Test
+    fun splitBreakableWordsBreaksAtAZeroWidthSpace() {
+        assertEquals(listOf("Search", "on", "Booking.", "com"), splitBreakableWords(breakableAfterDots("Search on Booking.com")))
+        assertEquals(listOf("Booking.com"), splitBreakableWords("Booking.com"))
+    }
 }

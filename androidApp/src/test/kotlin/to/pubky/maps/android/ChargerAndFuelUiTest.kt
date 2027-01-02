@@ -1140,6 +1140,194 @@ class ChargerAndFuelUiTest {
     }
 
     @Test
+    fun taiwanListFuelPricesShowListPrefixAndReferencePriceWithoutAtMost() {
+        val openedUrls = mutableListOf<String>()
+        val twMeta =
+            FuelCountryMeta(
+                country = "tw",
+                sourceName = "CPC Corporation, Taiwan",
+                sourceUrl = "https://www.cpc.com.tw/",
+                currency = "TWD",
+                rhythmHours = 24,
+                priceRhythmHours = 192,
+                fetchedAt = 1_798_934_400L,
+                sourceUpdatedAt = 1_798_934_400L,
+                stationCount = 0,
+                file = "tw.json.gz",
+            )
+        val prices =
+            FuelStationPrices(
+                FuelStation(
+                    id = "list:tw",
+                    country = "tw",
+                    lat = 25.0330,
+                    lon = 121.5654,
+                    brand = "CPC",
+                    prices =
+                        listOf(
+                            FuelPriceEntry(FuelGrade.Diesel, 29.9, updatedAtEpochSec = 1_798_387_200L, currency = "TWD"),
+                            FuelPriceEntry(FuelGrade.Petrol92, 31.2, updatedAtEpochSec = 1_798_387_200L, currency = "TWD"),
+                            FuelPriceEntry(FuelGrade.Petrol95, 32.7, updatedAtEpochSec = 1_798_387_200L, currency = "TWD"),
+                        ),
+                ),
+                twMeta,
+                isCountryList = true,
+            )
+        val searchState =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "petrol 92",
+                resultsQuery = "petrol 92",
+                activeFuelGrade = FuelGrade.Petrol92,
+                results =
+                    listOf(
+                        SearchResult(
+                            place =
+                                PlaceRef(
+                                    uri = "https://www.openstreetmap.org/node/910001",
+                                    name = "CPC Taipei Station",
+                                    point = GeoPoint(25.0330, 121.5654),
+                                    osm = OsmId(OsmType.Node, 910001),
+                                    source = PlaceSource.Map,
+                                    address = "Section 5, Xinyi Rd, Taipei",
+                                    category = "Petrol station",
+                                ),
+                            kind = PlaceKind.Fuel,
+                            fuelPrices = prices,
+                        ),
+                    ),
+                overpass = SourceState.Answered,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        val page =
+            PlacePageState(
+                place = searchState.results[0].place,
+                loading = emptySet(),
+                fuelPrices = prices,
+            )
+        val actions = signedOutActions.copy(onOpenLink = { openedUrls += it })
+        var showPlace by mutableStateOf(false)
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        if (showPlace) {
+                            null
+                        } else {
+                            MapSearch(
+                                searchState,
+                                recents = emptyList(),
+                                userLocation = GeoPoint(25.0330, 121.5654),
+                                actions = SearchActions(),
+                            )
+                        },
+                    placePage =
+                        if (showPlace) {
+                            placeSlot(page, fixedPlaceContext(), actions = actions, stop = SheetStop.Full)
+                        } else {
+                            null
+                        },
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("CPC list: Petrol 92 NT$31.20\u00A0· Diesel NT$29.90").assertIsDisplayed()
+        showPlace = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Petrol 92").assertIsDisplayed()
+        compose.onNodeWithText("NT$31.20/L").assertIsDisplayed()
+        compose.onNodeWithText("NT$29.90/L").assertIsDisplayed()
+        compose.onNodeWithText("at most", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Legal maximum", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("CPC reference price\u00A0· Updated", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Source: CPC Corporation, Taiwan").performClick()
+        assertEquals(listOf("https://www.cpc.com.tw/"), openedUrls)
+    }
+
+    @Test
+    fun nonCpcTaiwanStationShowsNoFuelPriceAndNoMissingPriceNotice() {
+        val formosaPlace =
+            PlaceRef(
+                uri = "https://www.openstreetmap.org/node/910002",
+                name = "Formosa Xinyi",
+                point = GeoPoint(25.0335, 121.5660),
+                osm = OsmId(OsmType.Node, 910002),
+                source = PlaceSource.Map,
+                address = "Section 5, Xinyi Rd, Taipei",
+                category = "Petrol station",
+                facts = mapOf("amenity" to "fuel", "brand" to "Formosa"),
+            )
+        val searchState =
+            SearchState(
+                mode = SearchMode.Results,
+                query = "fuel",
+                resultsQuery = "fuel",
+                results = listOf(SearchResult(place = formosaPlace, kind = PlaceKind.Fuel, fuelPrices = null)),
+                overpass = SourceState.Answered,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        val page = PlacePageState(place = formosaPlace, loading = emptySet(), fuelPrices = null)
+        var showPlace by mutableStateOf(false)
+        compose.setContent {
+            PubkyMapsTheme {
+                MapScreen(
+                    attribution =
+                        ServerDefaults.lists
+                            .mapStyles(darkTheme = false)
+                            .first()
+                            .attribution,
+                    mapUnavailable = false,
+                    onRetryMap = {},
+                    onMyLocation = {},
+                    onOpenYou = {},
+                    search =
+                        if (showPlace) {
+                            null
+                        } else {
+                            MapSearch(
+                                searchState,
+                                recents = emptyList(),
+                                userLocation = GeoPoint(25.0335, 121.5660),
+                                actions = SearchActions(),
+                            )
+                        },
+                    placePage =
+                        if (showPlace) {
+                            placeSlot(page, fixedPlaceContext(), actions = signedOutActions, stop = SheetStop.Full)
+                        } else {
+                            null
+                        },
+                ) {
+                    Box(Modifier.fillMaxSize().background(placeholderMapColor(isSystemInDarkTheme())))
+                }
+            }
+        }
+        compose.onNodeWithText("Formosa Xinyi").assertIsDisplayed()
+        compose.onNodeWithText("CPC", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("List:", substring = true).assertDoesNotExist()
+        showPlace = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Formosa Xinyi").assertIsDisplayed()
+        compose.onNodeWithText("Fuel prices").assertDoesNotExist()
+        compose.onNodeWithText("CPC", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Reference price", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("no price", substring = true, ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("missing", substring = true, ignoreCase = true).assertDoesNotExist()
+    }
+
+    @Test
     fun standaloneFuelStationShowsPricesAndHidesOsmWriteActions() {
         val esMeta =
             FuelCountryMeta(

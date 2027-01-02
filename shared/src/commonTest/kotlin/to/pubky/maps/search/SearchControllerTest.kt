@@ -6137,8 +6137,8 @@ class SearchControllerTest {
             assertEquals(2, c.state.value.hiddenTooShortCount)
             val hiddenTileIds =
                 categoryUnmarkedIds(
-                    results = emptyList(),
-                    selected = null,
+                    results = c.state.value.results,
+                    selected = c.state.value.selected,
                     highlights = emptyList(),
                     saved = emptyList(),
                     hiddenOsmIds = c.state.value.hiddenTooShortOsmIds,

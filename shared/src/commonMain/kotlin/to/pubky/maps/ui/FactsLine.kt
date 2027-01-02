@@ -32,11 +32,18 @@ fun numberedFact(fact: String): String = fact.replace(numberBeforeWord, "$1\u00A
 
 /**
  * [text] with a no-break space between a number and its unit (`"8.5 m"`, `"180 kW"`, `"16 A"`,
- * `"230 V"`, `"500 W"`, `"14.49 kr/L"`, `"1.85 CHF"`, `"5 min ago"`), so facts joined elsewhere do
- * not leave a number alone at a line's end while model names (`"Type 2"`), dates (`"15 Nov"`), and
- * clock phrases (`"2 a.m."`) keep their normal space.
+ * `"230 V"`, `"500 W"`, power words in any case as OSM values write them (`"3600 VA"`, `"3.7 kva"`,
+ * `"50 Hz"`, `"16 Amp"`, `"230 volts"`), `"14.49 kr/L"`, `"1.85 CHF"`, `"5 min ago"`, `"2 days ago"`),
+ * so facts joined elsewhere do not leave a number alone at a line's end while model names
+ * (`"Type 2"`), dates (`"15 Nov"`, `"15 MAY"`), and clock phrases (`"2 a.m."`, `"2 A.M."`: a unit
+ * followed by a dot and a letter is an abbreviation) keep their normal space.
  */
 fun keepUnitSpaces(text: String): String = text.replace(numberBeforeUnit, "$1\u00A0$2")
 
 private val numberBeforeWord = Regex("""(\d) """)
-private val numberBeforeUnit = Regex("""(\d) (km|m|mi|ft|yd|min|h|[kK][wW]|[AVW]|kr|[A-Z]{3})\b""")
+private val numberBeforeUnit =
+    Regex(
+        """(\d) (km|m|mi|ft|yd|min|h|days?|[kK][wW]|[kK]?[vV][aA]|[hH][zZ]|[aA][mM][pP][sS]?|[vV][oO][lL][tT][sS]?|""" +
+            """[AVW]|kr|""" +
+            """(?!(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\b)[A-Z]{3})\b(?!\.[A-Za-z])""",
+    )

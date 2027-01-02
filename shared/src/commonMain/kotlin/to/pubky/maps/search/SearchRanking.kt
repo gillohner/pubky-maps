@@ -7,7 +7,7 @@ import to.pubky.maps.fuel.LoadedFuelCountry
 import to.pubky.maps.fuel.OsmFuelCandidate
 import to.pubky.maps.fuel.availableFuelGrades
 import to.pubky.maps.fuel.cheapestEuroPriceForSort
-import to.pubky.maps.fuel.countryMaxPricesAt
+import to.pubky.maps.fuel.countryWidePricesAt
 import to.pubky.maps.fuel.matchFuelStations
 import to.pubky.maps.fuel.preferredFuelGradeForQuery
 import to.pubky.maps.links.GeoPoint
@@ -439,12 +439,11 @@ object SearchRanking {
                                     rows
                                 } else {
                                     rows.filter { row ->
-                                        row.place.facts.matchesRequiredFacts(category.requiredFacts) ||
+                                        category.admitsRequiredFacts(row.place.facts) ||
                                             (
                                                 row.place.osm
-                                                    ?.let(
-                                                        mergedFactsByOsm::get,
-                                                    )?.matchesRequiredFacts(category.requiredFacts) == true
+                                                    ?.let(mergedFactsByOsm::get)
+                                                    ?.let(category::admitsRequiredFacts) == true
                                             )
                                     }
                                 }
@@ -502,7 +501,7 @@ object SearchRanking {
                             .filter { p ->
                                 p.osm != null &&
                                     matchesCategoryTag(p.osmKey, p.osmValue, categoryTagPairs) &&
-                                    (requiredFacts.isEmpty() || mergedFactsByOsm[p.osm]?.matchesRequiredFacts(requiredFacts) == true)
+                                    (requiredFacts.isEmpty() || mergedFactsByOsm[p.osm]?.let(category::admitsRequiredFacts) == true)
                             }.mapNotNull { it.osm }
                             .toSet()
                     val photonCategoryPoints =
@@ -522,9 +521,7 @@ object SearchRanking {
                                     matchesCategoryTag(it.key, it.value, categoryTagPairs) &&
                                     (
                                         requiredFacts.isEmpty() ||
-                                            (keptFacts[it.osm].orEmpty() + it.facts).matchesRequiredFacts(
-                                                requiredFacts,
-                                            )
+                                            category.admitsRequiredFacts(keptFacts[it.osm].orEmpty() + it.facts)
                                     )
                             }.mapNotNull { it.osm }
                             .toSet()
@@ -534,7 +531,7 @@ object SearchRanking {
                                 it.overtureId == null &&
                                     it.osm == null &&
                                     matchesCategoryTag(it.key, it.value, categoryTagPairs) &&
-                                    (requiredFacts.isEmpty() || it.facts.matchesRequiredFacts(requiredFacts))
+                                    (requiredFacts.isEmpty() || category.admitsRequiredFacts(it.facts))
                             }.map { it.point }
                             .toSet()
                     val exactSettlementOsm =
@@ -632,7 +629,7 @@ object SearchRanking {
                                 } else {
                                     withView.filter { row ->
                                         matchesByUri[row.place.uri] == true ||
-                                            row.place.facts.matchesRequiredFacts(requiredFacts) ||
+                                            category.admitsRequiredFacts(row.place.facts) ||
                                             isExactSettlement(row)
                                     }
                                 }
@@ -973,19 +970,20 @@ object SearchRanking {
                 unmatchedBox = unmatchedBox,
                 includeUnmatched = isFuelCategory,
             )
-        val matchedWithCountryMax =
-            if (fuelCountries.values.any { it.maxPrices.isNotEmpty() }) {
+        val matchedWithCountryWide =
+            if (fuelCountries.values.any { it.hasCountryWidePrices }) {
                 val out = LinkedHashMap<String, FuelStationPrices>(matchResult.matchedByOsmKey)
                 for (row in rows) {
                     if (!row.isFuelStation) continue
                     if (out.containsKey(row.place.uri)) continue
-                    countryMaxPricesAt(
+                    countryWidePricesAt(
                         countries = fuelCountries,
                         point = row.place.point,
                         name = row.place.name,
                         brand = row.place.facts["brand"],
                         address = row.place.address,
                         facts = row.place.facts,
+                        operator = row.place.facts["operator"] ?: row.osmDetails?.operator,
                     )?.let { out[row.place.uri] = it }
                 }
                 out
@@ -993,7 +991,7 @@ object SearchRanking {
                 matchResult.matchedByOsmKey
             }
         if (!isFuelCategory) {
-            return PrecomputedFuelMatches(matchedWithCountryMax, emptyList(), matchResult.stationsExamined)
+            return PrecomputedFuelMatches(matchedWithCountryWide, emptyList(), matchResult.stationsExamined)
         }
         val requiredLpg =
             category.requiredFacts.containsKey("fuel:lpg") ||
@@ -1013,7 +1011,7 @@ object SearchRanking {
                     inView = view?.let { inView },
                 )
             }
-        return PrecomputedFuelMatches(matchedWithCountryMax, unmatchedRows, matchResult.stationsExamined)
+        return PrecomputedFuelMatches(matchedWithCountryWide, unmatchedRows, matchResult.stationsExamined)
     }
 
     private fun attachFuelPrices(
@@ -1380,6 +1378,7 @@ object SearchRanking {
             when (fuelKey) {
                 "fuel:HGV_diesel" -> isFuelPositive("fuel:hgv_diesel")
                 "fuel:octane_91" -> isFuelPositive("fuel:octane_92")
+                "fuel:octane_92" -> isFuelPositive("fuel:octane_91")
                 else -> false
             }
 
@@ -2134,7 +2133,7 @@ internal fun List<PinakesPlace>.pinakesAdmittedBy(
         } else {
             osmTag != null &&
                 matchesCategoryTag(osmTag.first, osmTag.second, tagPairs) &&
-                facts.matchesRequiredFacts(category.requiredFacts)
+                category.admitsRequiredFacts(facts)
         }
     }
 }
@@ -2156,18 +2155,10 @@ private fun pinakesOsmTag(
     facts: Map<String, String>,
     category: SearchCategory,
 ): Pair<String, String>? {
-    fun factValue(normalizedKey: String): String? =
-        (facts[normalizedKey] ?: facts.entries.firstOrNull { it.key.trim().lowercase() == normalizedKey }?.value)
-            ?.trim()
-            ?.lowercase()
-            ?.ifEmpty { null }
-
-    val ruleTags = category.allRuleTags()
-    for (tag in ruleTags) {
-        val normalized = tag.normalized()
-        val raw = factValue(normalized.key) ?: continue
-        if (normalized.value in raw.osmTagValues()) {
-            return normalized.key to raw
+    for (normalized in category.normalizedRuleTags) {
+        val values = facts.osmTagValues(normalized.key)
+        if (normalized.value in values) {
+            return normalized.key to values.joinToString(";")
         }
     }
     val path = card.typePath.ifEmpty { listOfNotNull(card.type) }
@@ -2179,11 +2170,11 @@ private fun pinakesOsmTag(
             "GasStation" in path -> "amenity" to "fuel"
             else -> null
         }
-    if (schemaTag != null && ruleTags.any { it.normalizedPair() == schemaTag }) {
+    if (schemaTag != null && schemaTag in category.normalizedRulePairs) {
         return schemaTag
     }
-    factValue("tourism")?.let { return "tourism" to it }
-    factValue("amenity")?.let { return "amenity" to it }
+    facts.osmTagValues("tourism").takeIf { it.isNotEmpty() }?.let { return "tourism" to it.joinToString(";") }
+    facts.osmTagValues("amenity").takeIf { it.isNotEmpty() }?.let { return "amenity" to it.joinToString(";") }
     return schemaTag
 }
 
@@ -2214,13 +2205,27 @@ internal fun List<PhotonPlace>.photonAdmittedBy(
  * for one), one of the allowed values in its `;` list, and no `no` there unless `no` is allowed, so a
  * mixed `motorhome=yes;no` or `fuel:lpg=yes;no` does not count as a yes.
  */
-internal fun Map<String, String>.matchesRequiredFacts(requiredFacts: Map<String, Set<String>>): Boolean =
-    requiredFacts.all { (key, allowed) ->
+internal fun Map<String, String>.matchesRequiredFacts(requiredFacts: Map<String, Set<String>>): Boolean {
+    if (requiredFacts.isEmpty()) return true
+    return requiredFacts.all { (key, allowed) ->
         val factValues = osmTagValues(key)
         if (factValues.isEmpty()) return@all false
         if (allowed.isEmpty()) return@all true
-        val wanted = allowed.mapTo(mutableSetOf()) { it.trim().lowercase() }
+        val wanted = normalizeFactValues(allowed)
+        if (wanted.isEmpty()) return@all false
         (NO_VALUE !in factValues || NO_VALUE in wanted) && wanted.any { it in factValues }
     }
+}
+
+/** Faster path for [matchesRequiredFacts] when [requiredFacts] was already normalized by [normalizeRequiredFacts]. */
+internal fun Map<String, String>.matchesNormalizedRequiredFacts(requiredFacts: Map<String, Set<String>>): Boolean {
+    if (requiredFacts.isEmpty()) return true
+    return requiredFacts.all { (key, wanted) ->
+        val factValues = osmTagValues(key)
+        if (factValues.isEmpty()) return@all false
+        if (wanted.isEmpty()) return@all true
+        (NO_VALUE !in factValues || NO_VALUE in wanted) && wanted.any { it in factValues }
+    }
+}
 
 private const val NO_VALUE = "no"

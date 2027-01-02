@@ -23,6 +23,8 @@ import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.net.OfflineMode
+import to.pubky.maps.offline.OfflinePlace
+import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.OverpassCellAnswer
@@ -1048,7 +1050,7 @@ class OverpassCategoryTest {
         assertEquals("yes", parsedFuel.single().facts["fuel:octane_87"])
         assertEquals("yes", parsedFuel.single().facts["payment:dkv"])
         assertEquals(
-            listOf("Diesel", "Petrol 91", "Petrol 87", "LPG", "AdBlue"),
+            listOf("Diesel", "Petrol 92", "Petrol 87", "LPG", "AdBlue"),
             OsmDetails.from(parsedFuel.single().facts)?.fuels,
         )
     }
@@ -1165,4 +1167,182 @@ class OverpassCategoryTest {
         assertEquals("parking;sanitary_dump_station", dump.value)
         assertEquals("parking;sanitary_dump_station", dump.facts["amenity"])
     }
+
+    @Test
+    fun overpassCategoryQueryEmitsAllRulesWhenTagFactsKeysDifferByCaseOrWhitespace() {
+        val berlin = GeoPoint(52.5200, 13.4050)
+        val box = GeoBox(13.390, 52.510, 13.420, 52.530)
+        val merged =
+            SearchCategory(
+                tags = listOf(OsmTag("amenity", "parking"), OsmTag(" Amenity ", "Parking")),
+                kind = PlaceKind.Parking,
+                requiredFacts = mapOf(" Access " to setOf(" YES ")),
+                tagFacts =
+                    mapOf(
+                        OsmTag("amenity", "parking") to TagFacts(required = mapOf(" Motorhome " to setOf(" Yes "))),
+                        OsmTag(" Amenity ", "Parking") to TagFacts(refused = mapOf(" Fee " to setOf(" YES "))),
+                    ),
+            )
+        val query = overpassCategoryQuery(merged, box, berlin)
+        assertTrue("[\"access\"=\"yes\"]" in query, query)
+        assertTrue("[\"motorhome\"~\"^(yes)$\",i]" in query, query)
+        assertTrue("[\"fee\"!~\"^(yes)$\",i]" in query, query)
+        assertEquals(3, query.split("nwr[\"amenity\"=\"parking\"]").size - 1, query)
+        assertTrue(listOf("park_ride", "motorhome", "fee").all { it in extraDetailKeysFor(merged) })
+
+        val multiTag =
+            SearchCategory(
+                tags = listOf(OsmTag(" Tourism ", "Camp_Site"), OsmTag(" Amenity ", "Parking"), OsmTag("amenity", "parking")),
+                kind = PlaceKind.CaravanSite,
+                tagFacts =
+                    mapOf(
+                        OsmTag("amenity", "parking") to TagFacts(required = mapOf(" Motorhome " to setOf(" Yes "))),
+                        OsmTag(" Amenity ", "Parking") to TagFacts(refused = mapOf(" Fee " to setOf(" YES "))),
+                    ),
+            )
+        val extras = extraDetailKeysFor(multiTag)
+        val emptyCols = "\t".repeat(extras.size + 1)
+        val csv =
+            listOf(
+                "probe\t0\t0\t0\t42\t\t\t\t\t\t\t\t$emptyCols",
+                "node\t1\t52.52\t13.40\tFree Camper Park\t\t\t\t\t\t\t\t\tparking\t" +
+                    extras.joinToString("\t") { if (it == "motorhome") "yes" else "" },
+                "node\t2\t52.521\t13.401\tPaid Camper Park\t\t\t\t\t\t\t\t\tparking\t" +
+                    extras.joinToString("\t") {
+                        when (it) {
+                            "motorhome" -> "yes"
+                            "fee" -> "yes"
+                            else -> ""
+                        }
+                    },
+                "end\t0\t0\t0\t\t\t\t\t\t\t\t\t$emptyCols",
+            ).joinToString("\n")
+        val parsed = assertNotNull(parseOverpassCategory(csv, multiTag, berlin)).places
+        assertEquals(listOf("Free Camper Park"), parsed.map { it.name })
+        assertEquals("amenity", parsed.single().key)
+    }
+
+    @Test
+    fun blankRuleValuesNeverReachOverpassAndMatchOfflineResults() =
+        runTest {
+            val berlin = GeoPoint(52.5200, 13.4050)
+            val box = GeoBox(13.390, 52.510, 13.420, 52.530)
+            val area = SearchArea(berlin, zoom = 14.0, halfDiagonalMeters = 1_500.0, view = box)
+
+            val categoryWithBlanks =
+                SearchCategory(
+                    tags = listOf(OsmTag("amenity", "parking")),
+                    kind = PlaceKind.Parking,
+                    requiredFacts = mapOf(" Access " to setOf(" YES ", " ")),
+                    tagFacts =
+                        mapOf(
+                            OsmTag("amenity", "parking") to
+                                TagFacts(
+                                    required = mapOf(" Motorhome " to setOf(" Yes ", " ")),
+                                    refused = mapOf(" Fee " to setOf(" YES ", " "), " Lit " to setOf(" ")),
+                                ),
+                        ),
+                )
+            val query = overpassCategoryQuery(categoryWithBlanks, box, berlin)
+            val corridor = overpassCorridorQuery(categoryWithBlanks, listOf(CorridorBand(listOf(berlin), 500, 20)), box, berlin)
+            for (built in listOf(query, corridor)) {
+                assertTrue("[\"access\"=\"yes\"]" in built, built)
+                assertTrue("[\"motorhome\"~\"^(yes)$\",i]" in built, built)
+                assertTrue("[\"fee\"!~\"^(yes)$\",i]" in built, built)
+                assertTrue("(|" !in built && "|)" !in built && "\"\"" !in built, built)
+                assertTrue("[\"lit\"" !in built, built)
+            }
+
+            // Same places evaluated online (parseOverpassCategory) and offline (searchCategoryByRules)
+            val extras = extraDetailKeysFor(categoryWithBlanks)
+            val probeRow = (listOf("probe", "0", "0", "0", "42") + List(7 + 1 + extras.size) { "" }).joinToString("\t")
+            val endRow = (listOf("end", "0", "0", "0") + List(8 + 1 + extras.size) { "" }).joinToString("\t")
+
+            fun csvRow(
+                id: Long,
+                name: String,
+                facts: Map<String, String>,
+            ): String =
+                (
+                    listOf("node", "$id", "52.520$id", "13.405$id", name) +
+                        List(7) { "" } +
+                        listOf("parking") +
+                        extras.map { facts[it].orEmpty() }
+                ).joinToString("\t")
+
+            val candidateFacts =
+                listOf(
+                    Triple(1L, "Admitted Camper Park", mapOf("access" to "yes", "motorhome" to "yes")),
+                    Triple(2L, "Paid Camper Park", mapOf("access" to "yes", "motorhome" to "yes", "fee" to "yes")),
+                    Triple(3L, "No Access Park", mapOf("motorhome" to "yes")),
+                    Triple(4L, "Mixed No Park", mapOf("access" to "yes", "motorhome" to "yes;no")),
+                )
+            val csv =
+                (
+                    listOf(probeRow) +
+                        candidateFacts.map { (id, name, facts) -> csvRow(id, name, facts) } +
+                        endRow
+                ).joinToString("\n")
+            val onlineNames = assertNotNull(parseOverpassCategory(csv, categoryWithBlanks, berlin)).places.map { it.name }
+
+            val fakeOffline =
+                object : OfflinePlaceSearch {
+                    override suspend fun search(
+                        query: String,
+                        area: SearchArea,
+                    ): List<OfflinePlace> = emptyList()
+
+                    override suspend fun searchCategory(
+                        tags: List<OsmTag>,
+                        area: SearchArea,
+                        requiredFacts: Map<String, Set<String>>,
+                    ): List<OfflinePlace> =
+                        candidateFacts
+                            .map { (id, name, facts) ->
+                                OfflinePlace(
+                                    name = name,
+                                    osm = OsmId(OsmType.Node, id),
+                                    key = "amenity",
+                                    value = "parking",
+                                    category = "Parking",
+                                    point = GeoPoint(52.520 + id * 0.0001, 13.405),
+                                    facts = facts,
+                                )
+                            }.filter { it.facts.matchesRequiredFacts(requiredFacts) }
+                }
+            val offlineNames =
+                fakeOffline
+                    .searchCategoryByRules(categoryWithBlanks, area)
+                    .orEmpty()
+                    .filter { categoryWithBlanks.admits(it.key, it.value, it.facts) }
+                    .map { it.name }
+            assertEquals(listOf("Admitted Camper Park"), onlineNames)
+            assertEquals(offlineNames, onlineNames)
+
+            // Non-empty required rule containing only blanks is unsatisfiable both online and offline.
+            val impossibleRequired =
+                SearchCategory(
+                    tags = listOf(OsmTag("amenity", "fuel")),
+                    kind = PlaceKind.Fuel,
+                    requiredFacts = mapOf("fuel:lpg" to setOf(" ")),
+                )
+            val impossibleQuery = overpassCategoryQuery(impossibleRequired, box, berlin)
+            assertTrue("nwr[" !in impossibleQuery, impossibleQuery)
+            assertTrue("[\"fuel:lpg\"" !in impossibleQuery, impossibleQuery)
+            assertEquals(emptyList(), fakeOffline.searchCategoryByRules(impossibleRequired, area))
+
+            val partialImpossibleTagRule =
+                SearchCategory(
+                    tags = listOf(OsmTag("tourism", "caravan_site"), OsmTag("amenity", "parking")),
+                    kind = PlaceKind.CaravanSite,
+                    tagFacts =
+                        mapOf(
+                            OsmTag("amenity", "parking") to TagFacts(required = mapOf("motorhome" to setOf(" "))),
+                        ),
+                )
+            val partialQuery = overpassCategoryQuery(partialImpossibleTagRule, box, berlin)
+            assertTrue("nwr[\"tourism\"=\"caravan_site\"]" in partialQuery, partialQuery)
+            assertTrue("nwr[\"amenity\"=\"parking\"]" !in partialQuery, partialQuery)
+            assertTrue("[\"motorhome\"" !in partialQuery, partialQuery)
+        }
 }

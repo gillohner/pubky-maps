@@ -99,9 +99,10 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    place on that line, so it does not grow when they come. A card with no hours takes the bar
    away. Places that have no hours hold no bar: a stop, a town or district, a street, an address,
    a building, or a natural feature (a peak, a pass, a lake, a river, a forest). A point's
-   coordinates are listed once, under Details, where a tap copies them (at large fonts on narrow
+   coordinates are listed once, under Details, where a tap copies them and "Copied" shows in their
+   place for 2 s (TalkBack says "Coordinates copied"), so the row keeps its size (at large fonts on narrow
    screens the row drops its leading pin and moves the copy mark underneath when a coordinate would
-   otherwise break inside a number or after a minus sign, keeping the copied text plain ASCII). While the Pinakes card
+   otherwise break inside a number or after a minus sign, or "Copied" would not fit on one line beside them, keeping the copied text plain ASCII). While the Pinakes card
    loads (Details waits for it), the line under the actions shows the coordinates of a place with
    no address yet (unless its name is them); once the card is in, or has failed, they move to
    Details and the card's address, if it has one, takes their place.
@@ -186,14 +187,13 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    summary timestamp when the feed or latest timestamp itself is older than that source's own
    rhythm, and a tappable `Source: …` link) in supported countries (`fr`, `es`, `it`, `at`,
    `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `mx` (where the feed has no time per price, so a station's price keeps the
-   time it first appeared (the feed's date, else the fetch) until that price changes, and turns `Old` after a week unchanged), and Western Australia in `au` (where a FuelWatch day's prices
+   time it first appeared (the feed's date, else the fetch) until that price changes, and turns `Old` after a week unchanged), `tw` (where CPC Corporation's weekly official retail list prices show on CPC stations — matching `CPC`, `中油`, `台灣中油`, `臺灣中油`, or `中國石油` in `brand`, `operator`, or `name` — as `CPC reference price · Updated …`, while non-CPC and unbranded stations show no price and no missing-price note), and Western Australia in `au` (where a FuelWatch day's prices
    hold from 06:00 to 06:00 Perth time and are `Old` after it) when the station matches a feed entry by 1-to-1 distance and brand (or an
    unambiguous single unbranded feed station within 100 m with none within 200 m), falls back to the
-   country's legal maximum price (`at most €…/L` and `Legal maximum · Updated …`, filtered by the
+   country's legal maximum price (`at most €…/L` and `Legal maximum · Updated …`) or national company retail list price (`NT$…/L` and `CPC reference price · Updated …` on matching company stations, filtered by the
    station's known `fuel:*` tags when present, respecting `addr:country` first and withholding
-   untagged legal maximums within 3 km of another country while checking neighbouring station-level
-   feeds first) when the station has no own price in Luxembourg or
-   Belgium, or opens from its own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write
+   untagged country-wide prices within 3 km of another country while checking neighbouring station-level
+   feeds first) when the station has no own price in Luxembourg, Belgium or Taiwan, or opens from its own pin (`PlaceSource.FuelPrice`, which hides OpenStreetMap edit/report and Pubky write
    actions), motorhome facts (`caravans`/`motorhome` and
    caravan access, power hookup, fresh or drinking water on motorhome/camping/service sites, dump
    station and grey water / chemical toilet support, max length and max height (`maxheight`, such as a
@@ -278,7 +278,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     [Open in other apps](settings-and-servers.md#open-in-other-apps). At large fonts on a narrow
     screen, when a word would break beside the rows' icons ("Search on Tripadvis" / "or"), the
     rows of "Look it up on" drop their icons together and stay aligned; "Also on" does the same. A
-    word too long for the whole row ("Booking.com" on a 200 dp split screen) breaks where it must.
+    site name too long for the whole row breaks after its dot ("Booking." / "com" on a 200 dp
+    split screen), and TalkBack still reads it whole.
 12. **Reviews from Mangrove**, read-only when open reviews exist for the place on
     [Mangrove](https://mangrove.reviews): average 5-star rating and review count, up to three cards
     at first (**Show all N reviews** opens the rest in place), each showing reviewer name (or

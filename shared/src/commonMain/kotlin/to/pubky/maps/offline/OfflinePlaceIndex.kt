@@ -21,8 +21,9 @@ import to.pubky.maps.search.SearchArea
 import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.geoPointOrNull
-import to.pubky.maps.search.matchesRequiredFacts
+import to.pubky.maps.search.matchesNormalizedRequiredFacts
 import to.pubky.maps.search.normalizeForMatch
+import to.pubky.maps.search.normalizeRequiredFacts
 
 /** Search in the places of the offline areas, for when the search servers cannot be reached. */
 fun interface OfflinePlaceSearch {
@@ -196,9 +197,10 @@ class SqlOfflinePlaceIndex internal constructor(
                         if (key.isEmpty() || value.isEmpty()) null else OsmTag(key, value)
                     }.distinct()
             if (normalizedTags.isEmpty()) return@withContext emptyList()
+            val normalizedRequired = normalizeRequiredFacts(requiredFacts) ?: return@withContext emptyList()
             val view = area.viewToAsk
             val unique =
-                if (requiredFacts.isEmpty()) {
+                if (normalizedRequired.isEmpty()) {
                     val limit = WordSearch.RESULTS.toLong()
                     val found = ArrayList<OfflinePlace>()
                     for (tag in normalizedTags) {
@@ -227,7 +229,7 @@ class SqlOfflinePlaceIndex internal constructor(
                     }
                     found.distinctBy { it.osm ?: it }.sortedBy { distanceMeters(it.point, area.centre) }
                 } else {
-                    val firstReq = requiredFacts.entries.first()
+                    val firstReq = normalizedRequired.entries.first()
                     val factPattern = "%\"${firstReq.key}\"%"
                     val excludedPattern = if ("no" !in firstReq.value) "%\"${firstReq.key}\":\"no\"%" else "__none__"
                     val candidates = ArrayList<OfflinePlace>()
@@ -257,7 +259,11 @@ class SqlOfflinePlaceIndex internal constructor(
                                 } catch (_: IllegalArgumentException) {
                                     emptyMap()
                                 }
-                            if (facts.matchesRequiredFacts(requiredFacts)) base.copy(facts = facts) else base.copy(facts = emptyMap())
+                            if (facts.matchesNormalizedRequiredFacts(normalizedRequired)) {
+                                base.copy(facts = facts)
+                            } else {
+                                base.copy(facts = emptyMap())
+                            }
                         }
                     }
                     for (tag in normalizedTags) {
@@ -295,7 +301,7 @@ class SqlOfflinePlaceIndex internal constructor(
                                 .skipIdentity(SKIP_PLACE)
                     }
                     candidates
-                        .filter { it.facts.matchesRequiredFacts(requiredFacts) }
+                        .filter { it.facts.matchesNormalizedRequiredFacts(normalizedRequired) }
                         .distinctBy { it.osm ?: it }
                         .sortedBy { distanceMeters(it.point, area.centre) }
                 }

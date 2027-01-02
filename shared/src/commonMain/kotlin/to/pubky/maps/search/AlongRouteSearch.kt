@@ -23,7 +23,7 @@ import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.fuel.OsmFuelCandidate
 import to.pubky.maps.fuel.availableFuelGrades
 import to.pubky.maps.fuel.cheapestEuroPriceForSort
-import to.pubky.maps.fuel.countryMaxPricesAt
+import to.pubky.maps.fuel.countryWidePricesAt
 import to.pubky.maps.fuel.matchFuelStations
 import to.pubky.maps.fuel.preferredFuelGradeForQuery
 import to.pubky.maps.links.GeoPoint
@@ -797,11 +797,11 @@ class AlongRouteController(
                         withFacts
                     } else {
                         withFacts.filter { row ->
-                            row.place.facts.matchesRequiredFacts(category.requiredFacts) ||
+                            category.admitsRequiredFacts(row.place.facts) ||
                                 (
                                     row.place.osm
                                         ?.let(mergedFactsByOsm::get)
-                                        ?.matchesRequiredFacts(category.requiredFacts) == true
+                                        ?.let(category::admitsRequiredFacts) == true
                                 )
                         }
                     }
@@ -1278,20 +1278,21 @@ private fun attachCorridorFuelPrices(
             unmatchedRadiusMeters = MAX_CORRIDOR_RADIUS_METERS,
             includeUnmatched = true,
         )
-    val hasCountryMax = countries.values.any { it.maxPrices.isNotEmpty() }
+    val hasCountryWide = countries.values.any { it.hasCountryWidePrices }
     val enriched =
         rows.map { row ->
             val matched = matchResult.matchedByOsmKey[row.place.uri]
             if (matched != null) {
                 row.copy(fuelPrices = matched)
-            } else if (hasCountryMax && row.isFuelStation) {
-                countryMaxPricesAt(
+            } else if (hasCountryWide && row.isFuelStation) {
+                countryWidePricesAt(
                     countries = countries,
                     point = row.place.point,
                     name = row.place.name,
                     brand = row.place.facts["brand"],
                     address = row.place.address,
                     facts = row.place.facts,
+                    operator = row.place.facts["operator"] ?: row.osmDetails?.operator,
                 )?.let { row.copy(fuelPrices = it) } ?: row
             } else {
                 row
@@ -1362,7 +1363,7 @@ internal fun alongRoutePinLabel(
 ): String? {
     val prices = item.fuelPrices ?: item.result.fuelPrices
     val fuel =
-        if (prices != null && preferredGrade != null && !prices.isCountryMax) {
+        if (prices != null && preferredGrade != null && !prices.isCountryWide) {
             if (nowEpochSec != null) prices.freshPriceFor(preferredGrade, nowEpochSec) else prices.bestPriceFor(preferredGrade)
         } else {
             null

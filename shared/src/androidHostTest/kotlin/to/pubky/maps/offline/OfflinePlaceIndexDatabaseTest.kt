@@ -3,19 +3,30 @@ package to.pubky.maps.offline
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import okio.Path.Companion.toOkioPath
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.offline.db.OfflinePlacesDatabase
+import to.pubky.maps.offline.regions.JdbcSqliteReader
 import to.pubky.maps.offline.regions.PmtilesArchive
+import to.pubky.maps.offline.regions.RegionSearchFile
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.search.OsmTag
+import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.SearchArea
+import to.pubky.maps.search.SearchCategory
+import to.pubky.maps.search.TagFacts
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.search.extraDetailKeysFor
+import to.pubky.maps.search.overpassCategoryQuery
+import to.pubky.maps.search.parseOverpassCategory
+import to.pubky.maps.search.searchCategoryByRules
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.sql.DriverManager
 import java.util.Properties
 import java.util.zip.DeflaterOutputStream
 import java.util.zip.GZIPOutputStream
@@ -1288,5 +1299,188 @@ class OfflinePlaceIndexDatabaseTest {
         assertEquals("Café Dateline", nearestCafes.firstOrNull()?.name)
         val categoryHits = runBlocking { index.searchCategory(listOf(OsmTag("amenity", "cafe")), area) }.orEmpty()
         assertEquals("Café Dateline", categoryHits.firstOrNull()?.name)
+    }
+
+    @Test
+    fun blankRuleValuesMatchBetweenOverpassAndRealOfflineIndexAndRegionFile() {
+        val zurich = GeoPoint(47.3769, 8.5417)
+        val box = GeoBox(west = 8.530, south = 47.370, east = 8.560, north = 47.390)
+        val area = SearchArea(zurich, zoom = 14.0, halfDiagonalMeters = 2_000.0, view = box)
+
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${File(dir, "blank-rules.db").path}", Properties())
+        OfflinePlacesDatabase.Schema.create(driver)
+        val index = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined)
+        index.replace(
+            "zh",
+            0,
+            sequenceOf(
+                place("Lpg Yes", 47.3770, 8.5420, osm = 1, key = "amenity", value = "fuel", category = "Petrol station"),
+                place("Lpg Blank", 47.3771, 8.5421, osm = 2, key = "amenity", value = "fuel", category = "Petrol station"),
+                place("Lpg None", 47.3772, 8.5422, osm = 3, key = "amenity", value = "fuel", category = "Petrol station"),
+                place("Free Van Park", 47.3773, 8.5423, osm = 4, key = "amenity", value = "parking", category = "Parking"),
+                place("Paid Van Park", 47.3774, 8.5424, osm = 5, key = "amenity", value = "parking", category = "Parking"),
+                place("Plain Park", 47.3775, 8.5425, osm = 6, key = "amenity", value = "parking", category = "Parking"),
+            ),
+        )
+        SqlOfflineDetails(driver).replace(
+            "zh",
+            1,
+            listOf(
+                ElementDetails(OsmId(OsmType.Node, 1), mapOf("fuel:lpg" to "yes")),
+                ElementDetails(OsmId(OsmType.Node, 2), mapOf("fuel:lpg" to "")),
+                ElementDetails(OsmId(OsmType.Node, 4), mapOf("motorhome" to "yes")),
+                ElementDetails(OsmId(OsmType.Node, 5), mapOf("motorhome" to "yes", "fee" to "yes")),
+            ),
+        )
+
+        val regionPath = File(dir, "blank-rules.search.db")
+        DriverManager.getConnection("jdbc:sqlite:${regionPath.path}").use { db ->
+            db.createStatement().use { st ->
+                listOf(
+                    "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                    "PRAGMA user_version = ${RegionSearchFile.FORMAT}",
+                    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                    "CREATE TABLE kind (id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, " +
+                        "line INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE cell (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE place (id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt TEXT, osm_type INTEGER NOT NULL, " +
+                        "osm_id INTEGER NOT NULL, kind INTEGER NOT NULL, lat INTEGER NOT NULL, lon INTEGER NOT NULL, " +
+                        "locality INTEGER, street INTEGER, number TEXT, area INTEGER)",
+                    "CREATE TABLE details (osm_id INTEGER NOT NULL, osm_type INTEGER NOT NULL, facts TEXT NOT NULL, " +
+                        "PRIMARY KEY (osm_id, osm_type)) WITHOUT ROWID",
+                    "INSERT INTO meta VALUES ('west','85300000'),('south','473700000'),('east','85600000'),('north','473900000')",
+                    "INSERT INTO kind VALUES (1,'amenity','fuel',0,3),(2,'amenity','parking',0,3)",
+                    "INSERT INTO cell VALUES (919403438, 1, 6)",
+                    "INSERT INTO place VALUES " +
+                        "(1,'Lpg Yes',NULL,0,1,1,473770000,85420000,NULL,NULL,NULL,NULL)," +
+                        "(2,'Lpg Blank',NULL,0,2,1,473771000,85421000,NULL,NULL,NULL,NULL)," +
+                        "(3,'Lpg None',NULL,0,3,1,473772000,85422000,NULL,NULL,NULL,NULL)," +
+                        "(4,'Free Van Park',NULL,0,4,2,473773000,85423000,NULL,NULL,NULL,NULL)," +
+                        "(5,'Paid Van Park',NULL,0,5,2,473774000,85424000,NULL,NULL,NULL,NULL)," +
+                        "(6,'Plain Park',NULL,0,6,2,473775000,85425000,NULL,NULL,NULL,NULL)",
+                    "INSERT INTO details VALUES " +
+                        "(1,0,'{\"fuel:lpg\":\"yes\"}')," +
+                        "(2,0,'{\"fuel:lpg\":\"\"}')," +
+                        "(4,0,'{\"motorhome\":\"yes\"}')," +
+                        "(5,0,'{\"motorhome\":\"yes\",\"fee\":\"yes\"}')",
+                ).forEach(st::execute)
+            }
+        }
+        val regionFile = RegionSearchFile.open(JdbcSqliteReader(regionPath.toOkioPath()))
+        val regionSearch =
+            object : OfflinePlaceSearch {
+                override suspend fun search(
+                    query: String,
+                    area: SearchArea,
+                ): List<OfflinePlace> = emptyList()
+
+                override suspend fun searchCategory(
+                    tags: List<OsmTag>,
+                    area: SearchArea,
+                    requiredFacts: Map<String, Set<String>>,
+                ): List<OfflinePlace> = regionFile.placesByTags(tags, area, requiredFacts)
+            }
+        try {
+            val lpgWithBlank =
+                SearchCategory(
+                    tags = listOf(OsmTag("amenity", "fuel")),
+                    kind = PlaceKind.Fuel,
+                    requiredFacts = mapOf(" Fuel:LPG " to setOf(" YES ", " ")),
+                )
+            val lpgQuery = overpassCategoryQuery(lpgWithBlank, box, zurich)
+            assertTrue("[\"fuel:lpg\"=\"yes\"]" in lpgQuery, lpgQuery)
+            assertTrue("(|" !in lpgQuery && "\"\"" !in lpgQuery, lpgQuery)
+            val lpgExtras = extraDetailKeysFor(lpgWithBlank)
+            val lpgCsv =
+                listOf(
+                    (listOf("probe", "0", "0", "0", "10") + List(7 + 1 + lpgExtras.size) { "" }).joinToString("\t"),
+                    (
+                        listOf("node", "1", "47.3770", "8.5420", "Lpg Yes") +
+                            List(7) { "" } +
+                            listOf("fuel") +
+                            lpgExtras.map { if (it == "fuel:lpg") "yes" else "" }
+                    ).joinToString("\t"),
+                    (
+                        listOf("node", "2", "47.3771", "8.5421", "Lpg Blank") +
+                            List(7) { "" } +
+                            listOf("fuel") +
+                            lpgExtras.map { "" }
+                    ).joinToString("\t"),
+                    (
+                        listOf("node", "3", "47.3772", "8.5422", "Lpg None") +
+                            List(7) { "" } +
+                            listOf("fuel") +
+                            lpgExtras.map { "" }
+                    ).joinToString("\t"),
+                    (listOf("end", "0", "0", "0") + List(8 + 1 + lpgExtras.size) { "" }).joinToString("\t"),
+                ).joinToString("\n")
+            val expectedLpg = listOf("Lpg Yes")
+            assertEquals(
+                expectedLpg,
+                assertNotNull(parseOverpassCategory(lpgCsv, lpgWithBlank, zurich)).places.map { it.name },
+            )
+            assertEquals(
+                expectedLpg,
+                runBlocking { index.searchCategoryByRules(lpgWithBlank, area) }?.map { it.name },
+            )
+            assertEquals(
+                expectedLpg,
+                runBlocking { regionSearch.searchCategoryByRules(lpgWithBlank, area) }?.map { it.name },
+            )
+
+            val lpgOnlyBlank =
+                SearchCategory(
+                    tags = listOf(OsmTag("amenity", "fuel")),
+                    kind = PlaceKind.Fuel,
+                    requiredFacts = mapOf("fuel:lpg" to setOf(" ")),
+                )
+            val lpgOnlyBlankQuery = overpassCategoryQuery(lpgOnlyBlank, box, zurich)
+            assertTrue("nwr[" !in lpgOnlyBlankQuery, lpgOnlyBlankQuery)
+            assertEquals(
+                emptyList(),
+                runBlocking { index.searchCategoryByRules(lpgOnlyBlank, area) }?.map { it.name },
+            )
+            assertEquals(
+                emptyList(),
+                runBlocking { regionSearch.searchCategoryByRules(lpgOnlyBlank, area) }?.map { it.name },
+            )
+            assertEquals(
+                emptyList(),
+                assertNotNull(parseOverpassCategory(lpgCsv, lpgOnlyBlank, zurich)).places.map { it.name },
+            )
+
+            val parkingWithBlanks =
+                SearchCategory(
+                    tags = listOf(OsmTag("amenity", "parking")),
+                    kind = PlaceKind.Parking,
+                    tagFacts =
+                        mapOf(
+                            OsmTag("amenity", "parking") to
+                                TagFacts(
+                                    required = mapOf(" Motorhome " to setOf(" Yes ", " ")),
+                                    refused = mapOf(" Fee " to setOf(" YES ", " "), " Lit " to setOf(" ")),
+                                ),
+                        ),
+                )
+            val parkingQuery = overpassCategoryQuery(parkingWithBlanks, box, zurich)
+            assertTrue("[\"motorhome\"~\"^(yes)$\",i]" in parkingQuery, parkingQuery)
+            assertTrue("[\"fee\"!~\"^(yes)$\",i]" in parkingQuery, parkingQuery)
+            assertTrue("[\"lit\"" !in parkingQuery && "(|" !in parkingQuery, parkingQuery)
+            assertEquals(
+                listOf("Free Van Park"),
+                runBlocking { index.searchCategoryByRules(parkingWithBlanks, area) }
+                    ?.filter { parkingWithBlanks.admits(it.key, it.value, it.facts) }
+                    ?.map { it.name },
+            )
+            assertEquals(
+                listOf("Free Van Park"),
+                runBlocking { regionSearch.searchCategoryByRules(parkingWithBlanks, area) }
+                    ?.filter { parkingWithBlanks.admits(it.key, it.value, it.facts) }
+                    ?.map { it.name },
+            )
+        } finally {
+            regionFile.close()
+            driver.close()
+        }
     }
 }

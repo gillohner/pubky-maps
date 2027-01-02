@@ -122,7 +122,7 @@ The app uses only public sources that need no key. Each one is credited where it
   temperature per 0.1° grid cell while the Foraging layer is on, credited in Map data and on the
   forecast sheet.
 - Fuel prices: whole-country open official feeds built into gzipped JSON per country (`fr`, `es`,
-  `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `au`, `mx`) and credited on each station's place page:
+  `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `au`, `mx`, `tw`) and credited on each station's place page:
   France [data.economie.gouv.fr / Prix des carburants](https://www.prix-carburants.gouv.fr/)
   (Etalab Licence Ouverte 2.0), Spain
   [Ministerio para la Transición Ecológica / Geoportal Gasolineras](https://geoportalgasolineras.es/),
@@ -139,8 +139,9 @@ The app uses only public sources that need no key. Each one is credited where it
   (CC0 1.0, legal maximum prices), Belgium
   [Statbel / FPS Economy](https://statbel.fgov.be/en/themes/energy/official-rate-petroleum-products)
   (CC0, legal maximum prices), Iceland [Gasvaktin](https://gasvaktin.is/) (MIT), Western
-  Australia [FuelWatch](https://www.fuelwatch.wa.gov.au/) (attribution with link required), and
-  Mexico [Comisión Reguladora de Energía](https://www.gob.mx/cre) (Libre Uso MX open data).
+  Australia [FuelWatch](https://www.fuelwatch.wa.gov.au/) (attribution with link required),
+  Mexico [Comisión Reguladora de Energía](https://www.gob.mx/cre) (Libre Uso MX open data), and
+  Taiwan [CPC Corporation, Taiwan](https://www.cpc.com.tw/) (official retail list prices).
 - Live EV charger status (Netherlands): [NDW Open Data](https://opendata.ndw.nu) (CC0 1.0),
   credited on the live availability section and in the place page's Map data credit.
 - Icons: [Material icons](https://github.com/google/material-design-icons) (Apache-2.0).

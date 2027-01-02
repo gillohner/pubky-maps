@@ -474,6 +474,8 @@ private fun AlongRoutePickedCard(
                 buildAnnotatedString {
                     if (fuelPrices?.isCountryMax == true) {
                         append("At most: ")
+                    } else if (fuelPrices?.isCountryList == true) {
+                        append(fuelPrices.effectiveListCompanyLabel?.let { "$it list: " } ?: "List: ")
                     }
                     append("${fuelEntry.grade.label}$FACT_SEPARATOR")
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
@@ -700,6 +702,8 @@ private fun AlongRouteResultRow(
                                 buildAnnotatedString {
                                     if (rowFuelPrices?.isCountryMax == true) {
                                         append("At most: ")
+                                    } else if (rowFuelPrices?.isCountryList == true) {
+                                        append(rowFuelPrices.effectiveListCompanyLabel?.let { "$it list: " } ?: "List: ")
                                     }
                                     if (preferredFuelGrade == null || entry.grade != preferredFuelGrade) {
                                         append("${entry.grade.label} ")

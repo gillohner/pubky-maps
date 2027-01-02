@@ -23,10 +23,79 @@ import kotlin.math.roundToLong
 import kotlin.time.Instant
 
 /** Supported keyless countries whose fuel-price feeds are built into per-country files. */
-val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk", "lu", "be", "is", "au", "mx")
+val SUPPORTED_FUEL_COUNTRIES: Set<String> = setOf("fr", "es", "it", "at", "pt", "si", "hr", "dk", "lu", "be", "is", "au", "mx", "tw")
 
 /** Supported countries whose feed holds only the legal maximum price, no station's own price. */
 val COUNTRY_MAX_ONLY_FUEL_COUNTRIES: Set<String> = setOf("lu", "be")
+
+/**
+ * Supported countries whose feed holds only country-wide maximum or list prices (no station-level
+ * prices), so map zoom-15+ fuel pills do not fetch them.
+ */
+val COUNTRY_WIDE_ONLY_FUEL_COUNTRIES: Set<String> = setOf("lu", "be", "tw")
+
+/**
+ * Company rule for a country whose feed holds national retail [LoadedFuelCountry.listPrices] for
+ * one company rather than statutory maximums: [label] names the company in UI labels (such as
+ * `"CPC list: …"` and `"CPC reference price"`), and [matchesStation] checks whether a station's
+ * `brand`, `operator`, or `name` belongs to that company.
+ */
+data class CountryListCompany(
+    val label: String,
+    val latinNames: Set<String> = emptySet(),
+    val nonLatinNames: Set<String> = emptySet(),
+) {
+    private fun matchesText(raw: String?): Boolean {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val lower = text.lowercase()
+        if (nonLatinNames.any { lower.contains(it) }) return true
+        if (latinNames.isEmpty()) return false
+        val words = lower.split(LIST_COMPANY_WORD_SPLIT).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return false
+        val joined = words.joinToString(" ")
+        return latinNames.any { alias ->
+            joined == alias || " $joined ".contains(" $alias ")
+        }
+    }
+
+    /** True when the station's [name], [brand], [operator], or localized `facts` identify this company. */
+    fun matchesStation(
+        name: String? = null,
+        brand: String? = null,
+        operator: String? = null,
+        facts: Map<String, String> = emptyMap(),
+    ): Boolean =
+        listOf(
+            brand,
+            osmTagValue(facts, "brand"),
+            osmTagValue(facts, "brand:zh"),
+            osmTagValue(facts, "brand:en"),
+            operator,
+            osmTagValue(facts, "operator"),
+            osmTagValue(facts, "operator:zh"),
+            osmTagValue(facts, "operator:en"),
+            name,
+            osmTagValue(facts, "name:zh"),
+            osmTagValue(facts, "name:en"),
+        ).any(::matchesText)
+}
+
+private val LIST_COMPANY_WORD_SPLIT = Regex("""[^\p{L}\p{N}]+""")
+
+/**
+ * Per-country company rules for national retail `listPrices` feeds. Unlike legal maximums
+ * (`maxPrices`), a company's list prices apply only to stations matching its [CountryListCompany]
+ * in `brand`, `operator`, or `name`.
+ */
+val COUNTRY_LIST_COMPANIES: Map<String, CountryListCompany> =
+    mapOf(
+        "tw" to
+            CountryListCompany(
+                label = "CPC",
+                latinNames = setOf("cpc"),
+                nonLatinNames = setOf("中油", "台灣中油", "臺灣中油", "中國石油"),
+            ),
+    )
 
 /** Minimum plausible fuel price in EUR/unit (drops 0.001 placeholders such as goriva.si). */
 internal const val MIN_PLAUSIBLE_FUEL_PRICE = 0.05
@@ -43,6 +112,9 @@ internal const val MIN_PLAUSIBLE_AUD_FUEL_PRICE = 0.50
 /** Minimum plausible fuel price in MXN/unit. */
 internal const val MIN_PLAUSIBLE_MXN_FUEL_PRICE = 10.0
 
+/** Minimum plausible fuel price in TWD/unit. */
+internal const val MIN_PLAUSIBLE_TWD_FUEL_PRICE = 10.0
+
 /** Maximum plausible fuel price in EUR/unit. */
 internal const val MAX_PLAUSIBLE_FUEL_PRICE = 10.0
 
@@ -58,6 +130,9 @@ internal const val MAX_PLAUSIBLE_AUD_FUEL_PRICE = 10.0
 /** Maximum plausible fuel price in MXN/unit. */
 internal const val MAX_PLAUSIBLE_MXN_FUEL_PRICE = 100.0
 
+/** Maximum plausible fuel price in TWD/unit. */
+internal const val MAX_PLAUSIBLE_TWD_FUEL_PRICE = 100.0
+
 /** Fixed DKK-to-EUR peg used only for relative cheapest-fuel sorting across currencies. */
 internal const val DKK_PER_EUR_FOR_SORT = 7.46
 
@@ -70,6 +145,9 @@ internal const val AUD_PER_EUR_FOR_SORT = 1.67
 /** Fixed MXN-to-EUR peg used only for relative cheapest-fuel sorting across currencies. */
 internal const val MXN_PER_EUR_FOR_SORT = 21.0
 
+/** Fixed TWD-to-EUR peg used only for relative cheapest-fuel sorting across currencies. */
+internal const val TWD_PER_EUR_FOR_SORT = 34.0
+
 /** Returns the default ISO 4217 currency code for a supported fuel-price [country]. */
 fun defaultCurrencyForCountry(country: String): String =
     when (country.lowercase()) {
@@ -77,6 +155,7 @@ fun defaultCurrencyForCountry(country: String): String =
         "is" -> "ISK"
         "au" -> "AUD"
         "mx" -> "MXN"
+        "tw" -> "TWD"
         else -> "EUR"
     }
 
@@ -86,6 +165,7 @@ internal fun minPlausibleFuelPrice(currency: String): Double =
         "ISK" -> MIN_PLAUSIBLE_ISK_FUEL_PRICE
         "AUD" -> MIN_PLAUSIBLE_AUD_FUEL_PRICE
         "MXN" -> MIN_PLAUSIBLE_MXN_FUEL_PRICE
+        "TWD" -> MIN_PLAUSIBLE_TWD_FUEL_PRICE
         else -> MIN_PLAUSIBLE_FUEL_PRICE
     }
 
@@ -95,6 +175,7 @@ internal fun maxPlausibleFuelPrice(currency: String): Double =
         "ISK" -> MAX_PLAUSIBLE_ISK_FUEL_PRICE
         "AUD" -> MAX_PLAUSIBLE_AUD_FUEL_PRICE
         "MXN" -> MAX_PLAUSIBLE_MXN_FUEL_PRICE
+        "TWD" -> MAX_PLAUSIBLE_TWD_FUEL_PRICE
         else -> MAX_PLAUSIBLE_FUEL_PRICE
     }
 
@@ -106,12 +187,16 @@ internal fun FuelPriceEntry.euroPriceForSort(): Double =
         "ISK" -> price / ISK_PER_EUR_FOR_SORT
         "AUD" -> price / AUD_PER_EUR_FOR_SORT
         "MXN" -> price / MXN_PER_EUR_FOR_SORT
+        "TWD" -> price / TWD_PER_EUR_FOR_SORT
         else -> Double.POSITIVE_INFINITY
     }
 
-/** Euro-equivalent price for cheapest-fuel sorting only; never displayed. Country-wide maximums sort as no price. */
+/**
+ * Euro-equivalent price for cheapest-fuel sorting only; never displayed. Country-wide maximums and
+ * reference list prices sort as no price.
+ */
 internal fun FuelStationPrices?.cheapestEuroPriceForSort(grade: FuelGrade): Double {
-    if (this == null || isCountryMax) return Double.POSITIVE_INFINITY
+    if (this == null || isCountryWide) return Double.POSITIVE_INFINITY
     return bestPriceFor(grade)?.euroPriceForSort() ?: Double.POSITIVE_INFINITY
 }
 
@@ -131,7 +216,8 @@ enum class FuelGrade(
     E10("e10", "E10", listOf("fuel:e10")),
     Petrol98("petrol98", "Petrol 98", listOf("fuel:octane_98")),
     Petrol100("petrol100", "Petrol 100", listOf("fuel:octane_100")),
-    Petrol91("petrol91", "Petrol 91", listOf("fuel:octane_91", "fuel:octane_92")),
+    Petrol91("petrol91", "Petrol 91", listOf("fuel:octane_91")),
+    Petrol92("petrol92", "Petrol 92", listOf("fuel:octane_92")),
     Petrol87("petrol87", "Petrol 87", listOf("fuel:octane_87")),
     Lpg("lpg", "LPG", listOf("fuel:lpg")),
     Cng("cng", "CNG", listOf("fuel:cng"), defaultUnit = "kg"),
@@ -375,40 +461,75 @@ class FuelStationGrid private constructor(
     }
 }
 
-/** Loaded stations and optional country-wide legal maximum prices for one country. */
+/** Loaded stations and optional country-wide legal maximum or reference list prices for one country. */
 class LoadedFuelCountry(
     val meta: FuelCountryMeta,
     val stations: List<FuelStation>,
     val grid: FuelStationGrid = FuelStationGrid.build(stations),
     val maxPrices: List<FuelPriceEntry> = emptyList(),
+    val listPrices: List<FuelPriceEntry> = emptyList(),
+    val listCompany: CountryListCompany? = COUNTRY_LIST_COMPANIES[meta.country.lowercase()],
 ) {
-    override fun equals(other: Any?): Boolean =
-        this === other || (other is LoadedFuelCountry && meta == other.meta && stations == other.stations && maxPrices == other.maxPrices)
+    /** True when the bundle supplies country-wide prices (`maxPrices` or `listPrices`). */
+    val hasCountryWidePrices: Boolean get() = maxPrices.isNotEmpty() || listPrices.isNotEmpty()
 
-    override fun hashCode(): Int = 31 * (31 * meta.hashCode() + stations.hashCode()) + maxPrices.hashCode()
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            (
+                other is LoadedFuelCountry &&
+                    meta == other.meta &&
+                    stations == other.stations &&
+                    maxPrices == other.maxPrices &&
+                    listPrices == other.listPrices &&
+                    listCompany == other.listCompany
+            )
+
+    override fun hashCode(): Int {
+        var result = meta.hashCode()
+        result = 31 * result + stations.hashCode()
+        result = 31 * result + maxPrices.hashCode()
+        result = 31 * result + listPrices.hashCode()
+        result = 31 * result + (listCompany?.hashCode() ?: 0)
+        return result
+    }
 }
 
 /**
- * Fuel prices attached to a single matched, standalone, or country-maximum station, with source
+ * Fuel prices attached to a single matched, standalone, or country-wide station, with source
  * and age metadata. When [isCountryMax] is true, prices represent the country's legal maximum
- * ("at most") for stations without a station-level price.
+ * ("at most") for stations without a station-level price. When [isCountryList] is true, prices
+ * represent a company's national official retail list price (e.g. `"CPC reference price"` / `"CPC list: …"`).
  */
 data class FuelStationPrices(
     val station: FuelStation,
     val meta: FuelCountryMeta,
     val isCountryMax: Boolean = false,
+    val isCountryList: Boolean = false,
+    val listCompanyLabel: String? = null,
 ) {
+    /** True for any country-wide price (legal maximum or national list price), never a station-level price. */
+    val isCountryWide: Boolean get() = isCountryMax || isCountryList
+
+    /** Company label for a national retail list price (such as `"CPC"` in Taiwan), or null when generic. */
+    val effectiveListCompanyLabel: String?
+        get() =
+            if (!isCountryList) {
+                null
+            } else {
+                listCompanyLabel ?: COUNTRY_LIST_COMPANIES[meta.country.lowercase()]?.label
+            }
+
     fun bestPriceFor(grade: FuelGrade): FuelPriceEntry? = station.bestPriceFor(grade)
 
     /**
      * Returns the lowest fresh station-level pump price for [grade] at [nowEpochSec], returning `null`
-     * for country-wide legal maximums (`isCountryMax`) or entries older than [meta]'s rhythm.
+     * for country-wide prices (`isCountryWide`) or entries older than [meta]'s rhythm.
      */
     fun freshPriceFor(
         grade: FuelGrade,
         nowEpochSec: Long,
     ): FuelPriceEntry? {
-        if (isCountryMax) return null
+        if (isCountryWide) return null
         return bestPriceFor(grade)?.takeUnless { it.isOld(meta, nowEpochSec) }
     }
 
@@ -452,6 +573,7 @@ private data class WireFuelCountry(
     val sourceUpdatedAt: Long? = null,
     val stations: List<WireFuelStation> = emptyList(),
     val maxPrices: List<WireFuelPrice> = emptyList(),
+    val listPrices: List<WireFuelPrice> = emptyList(),
 )
 
 @Serializable
@@ -497,10 +619,11 @@ fun parseFuelStationUri(uri: String): Pair<String, String>? {
     return country to id
 }
 
-/** Parsed station list and optional country-wide legal maximum prices from one country bundle. */
+/** Parsed station list and optional country-wide legal maximum or list prices from one country bundle. */
 data class ParsedFuelCountry(
     val stations: List<FuelStation>,
     val maxPrices: List<FuelPriceEntry> = emptyList(),
+    val listPrices: List<FuelPriceEntry> = emptyList(),
 )
 
 /** Parses `fuel-manifest.json`. */
@@ -558,7 +681,8 @@ fun parseFuelCountryBundle(
             )
         }
     val maxPrices = parseWireFuelPrices(payload.maxPrices, currency, minPrice, maxPrice).distinctBy { it.grade }
-    return ParsedFuelCountry(stations = stations, maxPrices = maxPrices)
+    val listPrices = parseWireFuelPrices(payload.listPrices, currency, minPrice, maxPrice).distinctBy { it.grade }
+    return ParsedFuelCountry(stations = stations, maxPrices = maxPrices, listPrices = listPrices)
 }
 
 /** Parses one country's unpacked `<cc>.json` payload, dropping any invalid coordinates or implausible prices. */
@@ -576,20 +700,28 @@ private fun osmTagValue(
         ?.lowercase()
 
 /**
- * Builds [FuelStationPrices] from [loaded]'s country-wide legal maximum prices when a station has
- * no station-level price. Explicit `fuel:*=no` tags exclude those grades; when any positive
- * `fuel:*` tag is present, only matching grades are included.
+ * Builds [FuelStationPrices] from [loaded]'s country-wide legal maximum (`maxPrices`) or official
+ * company retail list (`listPrices`) prices when a station has no station-level price. List prices
+ * apply only when the station's `brand`, `operator`, or `name` matches [loaded]'s company rule.
+ * Explicit `fuel:*=no` tags exclude those grades; when any positive `fuel:*` tag is present, only
+ * matching grades are included.
  */
-fun countryMaxPricesForStation(
+fun countryWidePricesForStation(
     loaded: LoadedFuelCountry,
     point: GeoPoint,
     name: String? = null,
     brand: String? = null,
     address: String? = null,
     facts: Map<String, String> = emptyMap(),
+    operator: String? = null,
 ): FuelStationPrices? {
-    val maxPrices = loaded.maxPrices
-    if (maxPrices.isEmpty()) return null
+    val isMax = loaded.maxPrices.isNotEmpty()
+    val widePrices = if (isMax) loaded.maxPrices else loaded.listPrices
+    if (widePrices.isEmpty()) return null
+    val listCompany = if (isMax) null else loaded.listCompany ?: COUNTRY_LIST_COMPANIES[loaded.meta.country.lowercase()]
+    if (!isMax && (listCompany == null || !listCompany.matchesStation(name = name, brand = brand, operator = operator, facts = facts))) {
+        return null
+    }
     val hasPositiveFuelTag =
         facts.any { (key, value) ->
             key.startsWith("fuel:", ignoreCase = true) &&
@@ -597,11 +729,11 @@ fun countryMaxPricesForStation(
                 !key.equals("fuel:adblue", ignoreCase = true) &&
                 value.trim().lowercase().let { it == "yes" || it == "only" }
         }
-    val hasE10InMax = maxPrices.any { it.grade == FuelGrade.E10 }
+    val hasE10InWide = widePrices.any { it.grade == FuelGrade.E10 }
     val filtered =
-        maxPrices.filter { entry ->
+        widePrices.filter { entry ->
             val keys =
-                if (!hasE10InMax && entry.grade == FuelGrade.Petrol95) {
+                if (!hasE10InWide && entry.grade == FuelGrade.Petrol95) {
                     entry.grade.osmKeys + "fuel:e10"
                 } else {
                     entry.grade.osmKeys
@@ -615,7 +747,7 @@ fun countryMaxPricesForStation(
     return FuelStationPrices(
         station =
             FuelStation(
-                id = "max:${loaded.meta.country}",
+                id = "${if (isMax) "max" else "list"}:${loaded.meta.country}",
                 country = loaded.meta.country,
                 lat = point.lat,
                 lon = point.lon,
@@ -625,9 +757,22 @@ fun countryMaxPricesForStation(
                 prices = filtered,
             ),
         meta = loaded.meta,
-        isCountryMax = true,
+        isCountryMax = isMax,
+        isCountryList = !isMax,
+        listCompanyLabel = listCompany?.label,
     )
 }
+
+/** Alias for [countryWidePricesForStation]. */
+fun countryMaxPricesForStation(
+    loaded: LoadedFuelCountry,
+    point: GeoPoint,
+    name: String? = null,
+    brand: String? = null,
+    address: String? = null,
+    facts: Map<String, String> = emptyMap(),
+    operator: String? = null,
+): FuelStationPrices? = countryWidePricesForStation(loaded, point, name, brand, address, facts, operator)
 
 /** Deterministic signature of `fuel:*` OSM tags in [facts] for cache-key invalidation. */
 fun fuelTagSignature(facts: Map<String, String>): String =
@@ -636,7 +781,7 @@ fun fuelTagSignature(facts: Map<String, String>): String =
         .sortedBy { it.key.lowercase() }
         .joinToString(",") { (k, v) -> "${k.lowercase()}=${v.trim().lowercase()}" }
 
-/** Distance from another country within which an untagged border station withholds legal maximums. */
+/** Distance from another country within which an untagged border station withholds country-wide prices. */
 internal const val COUNTRY_MAX_BORDER_MARGIN_METERS = 3_000.0
 
 /** Returns an explicit lowercase ISO 3166-1 alpha-2 `addr:country` tag when present and valid. */
@@ -646,16 +791,17 @@ internal fun explicitFuelCountryCode(facts: Map<String, String>): String? =
 
 /**
  * Looks up the country at [point] (honouring `addr:country` first, and withholding country-wide
- * maximums without `addr:country` within 3 km of another country's border) and returns its legal
- * maximum [FuelStationPrices] when that country is present in [countries] with `maxPrices`.
+ * prices without `addr:country` within 3 km of another country's border) and returns its
+ * [FuelStationPrices] when that country is present in [countries] with `maxPrices` or `listPrices`.
  */
-fun countryMaxPricesAt(
+fun countryWidePricesAt(
     countries: Map<String, LoadedFuelCountry>,
     point: GeoPoint?,
     name: String? = null,
     brand: String? = null,
     address: String? = null,
     facts: Map<String, String> = emptyMap(),
+    operator: String? = null,
 ): FuelStationPrices? {
     val pt = point ?: return null
     val explicitCc = explicitFuelCountryCode(facts)
@@ -670,16 +816,28 @@ fun countryMaxPricesAt(
             polyCc
         }
     val loaded = countries[cc] ?: return null
-    if (loaded.maxPrices.isEmpty()) return null
-    return countryMaxPricesForStation(
+    if (!loaded.hasCountryWidePrices) return null
+    return countryWidePricesForStation(
         loaded = loaded,
         point = pt,
         name = name,
         brand = brand,
         address = address,
         facts = facts,
+        operator = operator,
     )
 }
+
+/** Alias for [countryWidePricesAt]. */
+fun countryMaxPricesAt(
+    countries: Map<String, LoadedFuelCountry>,
+    point: GeoPoint?,
+    name: String? = null,
+    brand: String? = null,
+    address: String? = null,
+    facts: Map<String, String> = emptyMap(),
+    operator: String? = null,
+): FuelStationPrices? = countryWidePricesAt(countries, point, name, brand, address, facts, operator)
 
 /** Normalizes a fuel price unit to `"L"`, `"kg"`, or `"m³"`, falling back to [defaultUnit]. */
 internal fun normalizeFuelUnit(
@@ -695,8 +853,8 @@ internal fun normalizeFuelUnit(
 
 /**
  * Formats a fuel price in [currency] (`EUR` 3 decimals with `€`, `AUD` 3 decimals with `A$`,
- * `MXN` 2 decimals with `MX$`, `DKK` 2 decimals with `kr`, `ISK` 1 decimal with `ISK`, others
- * 2 decimals with ISO code).
+ * `MXN` 2 decimals with `MX$`, `TWD` 2 decimals with `NT$`, `DKK` 2 decimals with `kr`, `ISK` 1
+ * decimal with `ISK`, others 2 decimals with ISO code).
  */
 fun formatFuelPrice(
     price: Double,
@@ -726,6 +884,7 @@ fun formatFuelPrice(
     return when (code) {
         "DKK" -> "$whole.$frac kr$suffix"
         "MXN" -> "MX\$$whole.$frac$suffix"
+        "TWD" -> "NT\$$whole.$frac$suffix"
         else -> "$whole.$frac $code$suffix"
     }
 }
@@ -794,19 +953,24 @@ fun fuelSummaryText(
             "${entry.grade.label} ${entry.formattedPrice(includeLiterUnit = false)}$oldTag"
         }
     val joined = parts.joinToString(" · ")
-    return if (prices.isCountryMax) "At most: $joined" else joined
+    val listPrefix = prices.effectiveListCompanyLabel?.let { "$it list: " } ?: "List: "
+    return when {
+        prices.isCountryMax -> "At most: $joined"
+        prices.isCountryList -> "$listPrefix$joined"
+        else -> joined
+    }
 }
 
 /**
  * Ordered list of distinct grades with at least one station-level pump price across [pricesList],
- * prioritizing common driver fuels. Country-wide legal maximums (`isCountryMax`) are excluded so
- * they never enable the **Cheapest** sort chip on their own.
+ * prioritizing common driver fuels. Country-wide prices (`isCountryWide`) are excluded so they
+ * never enable the **Cheapest** sort chip on their own.
  */
 fun availableFuelGrades(pricesList: List<FuelStationPrices>): List<FuelGrade> {
     val present =
         pricesList
             .asSequence()
-            .filter { !it.isCountryMax }
+            .filter { !it.isCountryWide }
             .flatMap { sp -> sp.station.prices }
             .mapTo(LinkedHashSet()) { it.grade }
     return FuelGrade.entries.filter { it in present }
@@ -835,9 +999,15 @@ private val ICELANDIC_PETROL_QUERY_REGEX = queryRegex("""\bbens[ií]n\b""")
  */
 private val PETROL_91_QUERY_REGEX =
     queryRegex(
-        """(?<!premium[\s-])(?<!9[58][\s-])\bulp(?:[\s-]*9[12])?\b(?![\s-]*\d)(?![\s-]+premium)|""" +
-            """\b(?:petrol|gasolina|unleaded|octane|ron|aki)\s*9[12]\b""",
+        """(?<!premium[\s-])(?<!9[58][\s-])\bulp(?:[\s-]*91)?\b(?![\s-]*\d)(?![\s-]+premium)|""" +
+            """\b(?:petrol|gasolina|unleaded|octane|ron|aki)\s*91\b""",
     )
+
+private val PETROL_92_QUERY_REGEX =
+    queryRegex("""(?<!\d)92無鉛(?:汽油)?|\b(?:ulp[\s-]*|(?:petrol|gasolina|unleaded|octane|ron|aki)\s*)92\b""")
+
+private val CHINESE_PETROL_95_QUERY_REGEX = queryRegex("""(?<!\d)95無鉛(?:汽油)?""")
+private val CHINESE_PETROL_98_QUERY_REGEX = queryRegex("""(?<!\d)98無鉛(?:汽油)?""")
 
 /**
  * Words for unleaded petrol without a grade ("unleaded", "ULP", "sans plomb", "bleifrei", "essence" but not "station
@@ -846,15 +1016,17 @@ private val PETROL_91_QUERY_REGEX =
  */
 private val UNLEADED_QUERY_REGEX =
     queryRegex(
-        """\b(?:unleaded|ulp(?:9[12])?|sans[\s-]+plomb|sin[\s-]+plomo|sem[\s-]+chumbo|senza[\s-]+piombo|bleifrei|blyfri|""" +
+        """\b(?:unleaded|ulp(?:[\s-]*9[12])?|sans[\s-]+plomb|sin[\s-]+plomo|sem[\s-]+chumbo|senza[\s-]+piombo|bleifrei|blyfri|""" +
             """bencin)\b|(?<!station[\s-])(?<!stations[\s-])(?<!d')(?<!d’)(?<!à\s)(?<!a\s)\bessence\b""",
     )
 
 /**
  * A word for petrol without a grade picks the vehicle's petrol grade when it is sold (an E10 or 98 car), else the
- * lowest grade sold, the regular one: Petrol 87 in Mexico, 91 in Australia (ULP; 95 there is premium), else 95 and E10.
+ * lowest grade sold, the regular one: Petrol 87 in Mexico, 91 in Australia (ULP; 95 there is premium), 92 in Taiwan,
+ * else 95 and E10.
  */
-private val REGULAR_PETROL_GRADES = listOf(FuelGrade.Petrol87, FuelGrade.Petrol91, FuelGrade.Petrol95, FuelGrade.E10)
+private val REGULAR_PETROL_GRADES =
+    listOf(FuelGrade.Petrol87, FuelGrade.Petrol91, FuelGrade.Petrol92, FuelGrade.Petrol95, FuelGrade.E10)
 
 private val PETROL_GRADES = REGULAR_PETROL_GRADES + listOf(FuelGrade.Petrol98, FuelGrade.Petrol100)
 
@@ -924,6 +1096,7 @@ internal val FUEL_FALLBACK_GRADES =
         FuelGrade.E10,
         FuelGrade.Petrol98,
         FuelGrade.Petrol91,
+        FuelGrade.Petrol92,
         FuelGrade.Petrol87,
         FuelGrade.Lpg,
         FuelGrade.Cng,
@@ -956,7 +1129,14 @@ fun preferredFuelGradeForQuery(
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?.let { if (it.startsWith("fuel:")) it else "fuel:$it" }
-    val vehicleCandidates = normalizedPreferred?.let { key -> FuelGrade.entries.filter { key in it.osmKeys } }
+    val vehicleCandidates =
+        normalizedPreferred?.let { key ->
+            when (key) {
+                "fuel:octane_91" -> listOf(FuelGrade.Petrol91, FuelGrade.Petrol92)
+                "fuel:octane_92" -> listOf(FuelGrade.Petrol92, FuelGrade.Petrol91)
+                else -> FuelGrade.entries.filter { key in it.osmKeys }
+            }
+        }
     val explicitCandidates: List<FuelGrade>? =
         when {
             "fuel:lpg" in requiredFactKeys ||
@@ -986,11 +1166,15 @@ fun preferredFuelGradeForQuery(
                 q.contains("gazole") ||
                 q.contains("gasolio") ||
                 q.contains("gasoleo") ||
-                q.contains("dizel") -> {
+                q.contains("dizel") ||
+                q.contains("柴油") -> {
                 listOf(FuelGrade.Diesel, FuelGrade.DieselPlus)
             }
 
-            "fuel:octane_98" in requiredFactKeys || PETROL_98_QUERY_REGEX.containsMatchIn(q) || asksLoneGrade(q, "98") -> {
+            "fuel:octane_98" in requiredFactKeys ||
+                PETROL_98_QUERY_REGEX.containsMatchIn(q) ||
+                CHINESE_PETROL_98_QUERY_REGEX.containsMatchIn(q) ||
+                asksLoneGrade(q, "98") -> {
                 listOf(FuelGrade.Petrol98)
             }
 
@@ -1025,17 +1209,24 @@ fun preferredFuelGradeForQuery(
                 listOf(FuelGrade.E10, FuelGrade.Petrol95)
             }
 
-            // A Petrol 91 / 87 word where nobody sells it falls through to petrol or the defaults.
+            // A Petrol 92 / 91 / 87 word where nobody sells it falls through to petrol or the defaults.
+            "fuel:octane_92" in requiredFactKeys ||
+                (
+                    (PETROL_92_QUERY_REGEX.containsMatchIn(q) || asksLoneGrade(q, "92")) &&
+                        (FuelGrade.Petrol92 in available || FuelGrade.Petrol91 in available)
+                ) -> {
+                listOf(FuelGrade.Petrol92, FuelGrade.Petrol91)
+            }
+
             "fuel:octane_91" in requiredFactKeys ||
-                "fuel:octane_92" in requiredFactKeys ||
                 (
                     (
                         PETROL_91_QUERY_REGEX.containsMatchIn(q) ||
                             (FuelGrade.Petrol87 in available && MX_PREMIUM_QUERY_REGEX.containsMatchIn(q))
                     ) &&
-                        FuelGrade.Petrol91 in available
+                        (FuelGrade.Petrol91 in available || FuelGrade.Petrol92 in available)
                 ) -> {
-                listOf(FuelGrade.Petrol91)
+                listOf(FuelGrade.Petrol91, FuelGrade.Petrol92)
             }
 
             "fuel:octane_87" in requiredFactKeys ||
@@ -1046,6 +1237,7 @@ fun preferredFuelGradeForQuery(
             "fuel:octane_95" in requiredFactKeys ||
                 "fuel:e5" in requiredFactKeys ||
                 PETROL_95_QUERY_REGEX.containsMatchIn(q) ||
+                CHINESE_PETROL_95_QUERY_REGEX.containsMatchIn(q) ||
                 asksLoneGrade(q, "95") -> {
                 listOf(FuelGrade.Petrol95, FuelGrade.E10)
             }
@@ -1058,7 +1250,9 @@ fun preferredFuelGradeForQuery(
                                 q.contains("benzin") ||
                                 ICELANDIC_PETROL_QUERY_REGEX.containsMatchIn(q) ||
                                 q.contains("benzina") ||
-                                q.contains("gasolina")
+                                q.contains("gasolina") ||
+                                q.contains("無鉛") ||
+                                q.contains("汽油")
                         )
                 ) -> {
                 vehicleCandidates.orEmpty().filter { it in PETROL_GRADES } + REGULAR_PETROL_GRADES

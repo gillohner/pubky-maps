@@ -84,16 +84,16 @@ stations holding a fresh price draw a pump-icon price pill (`€1.679`, `13.49 k
   When an EV plug is set in **My vehicle** without a fuel type, or when the chosen vehicle fuel is
   absent from the stations in view, no ambient price pills draw.
 - The cheapest fresh station in view (compared across currencies) uses the app's primary colour and
-  wins label collisions first; stations with older prices, country-wide legal maximums only (`lu`,
-  `be`), or outside supported countries show no pill and no missing-price notice.
+  wins label collisions first; stations with older prices, country-wide prices only (`lu`,
+  `be`, `tw`), or outside supported countries show no pill and no missing-price notice.
 - Pills hide while search result pins, along-route results, a collection/bookmarks map, or an area
   picker are active, and an open station's red pin suppresses its own nearby pill while keeping the
   in-view cheapest highlight accurate.
 - **Map data** credits each shown feed while pills are on the map; in Offline mode or without a
   connection, only cached country files on the phone are read.
 - Nothing is asked for while the map shows typed coordinates, a dropped pin or an opened `geo:`
-  point you have not moved from yet, as for the other layers; Luxembourg and Belgium (legal
-  maximums only) are never asked for by the map, nor anything when **My vehicle** is electric.
+  point you have not moved from yet, as for the other layers; Luxembourg, Belgium and Taiwan (country-wide
+  prices only) are never asked for by the map, nor anything when **My vehicle** is electric.
 - A country file that is loading keeps loading when you pan on, and every view shares it; with
   Offline mode on or no connection, a search or a station's page shows the phone's copy at once
   instead of waiting for it. A missing file, a bad checksum or a file that cannot be read is not

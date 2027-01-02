@@ -575,9 +575,9 @@ class MapFuelPinsTest {
     @Test
     fun theMapAsksOnlyForCountriesThatCanDrawAPill() =
         runTest {
-            val onlyMaximums = CountingLookup(listOf("lu", "be"))
-            assertNull(loadMapFuelView(onlyMaximums, milanView, 16.0, noPrices = false))
-            assertTrue(onlyMaximums.loaded.isEmpty())
+            val onlyCountryWide = CountingLookup(listOf("lu", "be", "tw"))
+            assertNull(loadMapFuelView(onlyCountryWide, milanView, 16.0, noPrices = false))
+            assertTrue(onlyCountryWide.loaded.isEmpty())
 
             val border = CountingLookup(listOf("fr", "lu"))
             loadMapFuelView(border, milanView, 16.0, noPrices = false)

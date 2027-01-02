@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -27,7 +28,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -74,6 +74,7 @@ import to.pubky.maps.offline.regions.RegionsUi
 import to.pubky.maps.osm.OsmAddPlaceFormState
 import to.pubky.maps.osm.OsmAddPlacePage
 import to.pubky.maps.osm.OsmNearbyPlace
+import to.pubky.maps.place.COORDINATES_UNDER_COPIED_TAG
 import to.pubky.maps.place.ChargerConnectorAvailability
 import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.MangroveReview
@@ -492,7 +493,7 @@ class FactsWrapLargeFontTest {
             expectedLines: Set<String>,
             w: Int,
         ) {
-            val layout = layoutOf(expectedText)
+            val layout = coordinatesLayout(expectedText)
             val drawn = layout.layoutInput.text.text
             for (line in 0 until layout.lineCount) {
                 assertTrue("at $w dp '$expectedText' was ellipsized", !layout.isLineEllipsized(line))
@@ -517,11 +518,11 @@ class FactsWrapLargeFontTest {
         compose.runOnUiThread { width = 200 }
         compose.waitForIdle()
         assertTrue("at 200 dp the pin drops", bounds("52.5163, 13.3777").left < phoneCoordsLeft)
-        // Tapping copies the plain coordinates and keeps them unbroken while "Copied" shows below.
+        // Tapping copies the plain coordinates and keeps them unbroken while "Copied" shows in their place.
         compose.onNodeWithText("52.5163, 13.3777").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Copied").assertExists()
-        assertTrue("at 200 dp Copied sits below the coordinates", top("Copied") >= bottom("52.5163, 13.3777"))
+        assertCopiedInPlaceOf("52.5163, 13.3777")
         assertCoordinatesNotBroken("52.5163, 13.3777", setOf("52.5163, 13.3777", "52.5163,", "13.3777"), 200)
 
         // Negative longitude: switching places clears "Copied", and "-" never stays alone on line 1.
@@ -551,8 +552,7 @@ class FactsWrapLargeFontTest {
                 w,
             )
         }
-        // At 360 dp, tapping keeps the decorative pin steady (same coordinate start edge) and moves
-        // "Copied" below when it would squeeze the coordinates.
+        // At 360 dp, tapping keeps the decorative pin steady (same coordinate start edge).
         compose.runOnUiThread { width = 360 }
         compose.waitForIdle()
         val sydneyBeforeTapLeft = bounds("-33.86882, 151.20929").left
@@ -563,7 +563,7 @@ class FactsWrapLargeFontTest {
         assertEquals(
             "pin stays steady when Copied appears at 360 dp",
             sydneyBeforeTapLeft,
-            bounds("-33.86882, 151.20929").left,
+            coordinatesBounds("-33.86882, 151.20929").left,
             0.5f,
         )
         assertCoordinatesNotBroken(
@@ -580,7 +580,7 @@ class FactsWrapLargeFontTest {
                 ?.toString(),
         )
 
-        // RTL layout: keeps coordinates whole at 200 dp and places "Copied" at the trailing (left) edge below.
+        // RTL layout: keeps coordinates whole at 200 dp and starts "Copied" at the coordinates' right edge.
         compose.runOnUiThread {
             layoutDirection = LayoutDirection.Rtl
             shownPage = pageAt(52.5163, 13.3777)
@@ -591,17 +591,106 @@ class FactsWrapLargeFontTest {
         compose.onNodeWithText("52.5163, 13.3777").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Copied").assertExists()
-        assertTrue("in RTL at 200 dp Copied sits below", top("Copied") >= bottom("52.5163, 13.3777"))
-        assertTrue("in RTL Copied aligns to the trailing left edge", bounds("Copied").left <= bounds("52.5163, 13.3777").left + 0.5f)
+        assertCopiedInPlaceOf("52.5163, 13.3777", rtl = true)
         assertCoordinatesNotBroken("52.5163, 13.3777", setOf("52.5163, 13.3777", "52.5163,", "13.3777"), 200)
+    }
+
+    @Test
+    fun thePlacePagesCoordinatesRowKeepsItsSizeWhileCopiedShows() {
+        fun pageAt(
+            lat: Double,
+            lon: Double,
+        ): PlacePageState =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/1",
+                        name = "Opera House",
+                        point = GeoPoint(lat, lon),
+                        osm = OsmId(OsmType.Node, 1),
+                        source = PlaceSource.Map,
+                        category = "Theatre",
+                    ),
+                loading = emptySet(),
+            )
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+                nowMillis = 1_795_608_000_000,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+                provider = null,
+            )
+        val actions =
+            PlacePageActions(onClose = {}, onShare = null, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
+        var shownPage by mutableStateOf(pageAt(52.5163, 13.3777))
+        show { PlaceSections(shownPage, context, actions) }
+
+        // The row is the clickable node that merges the coordinates, and "Copied" alone once shown.
+        fun rowBounds(coordinates: String) = compose.onNodeWithText(coordinates).fetchSemanticsNode().boundsInRoot
+
+        fun copiedRow() = compose.onNode(hasClickAction() and hasText("Copied")).fetchSemanticsNode()
+
+        fun assertSteadyAcrossTheTap(
+            coordinates: String,
+            widths: IntProgression,
+        ) {
+            for (w in widths) {
+                compose.runOnUiThread { width = w }
+                compose.waitForIdle()
+                val row = rowBounds(coordinates)
+                val coords = bounds(coordinates)
+                val lines = layoutOf(coordinates).lineCount
+                compose.onNodeWithText(coordinates).performClick()
+                compose.waitForIdle()
+                compose.onNodeWithText("Copied").assertExists()
+                assertCopiedInPlaceOf(coordinates)
+                assertEquals("at $w dp \"Copied\" keeps to one line", 1, layoutOf("Copied").lineCount)
+                val copied = copiedRow()
+                // TalkBack hears the mark alone, not the hidden coordinates again.
+                assertEquals(
+                    listOf("Coordinates copied"),
+                    copied.config.getOrNull(SemanticsProperties.ContentDescription),
+                )
+                assertTrue(
+                    "at $w dp TalkBack would read the hidden coordinates",
+                    copied.config
+                        .getOrNull(SemanticsProperties.Text)
+                        .orEmpty()
+                        .none { coordinates in it.text },
+                )
+                assertEquals("at $w dp the row's height stays when Copied shows", row.height, copied.boundsInRoot.height, 0.5f)
+                assertEquals("at $w dp the coordinates stay put when Copied shows", coords, coordinatesBounds(coordinates))
+                assertEquals("at $w dp the coordinates keep their lines when Copied shows", lines, coordinatesLayout(coordinates).lineCount)
+                compose.mainClock.advanceTimeBy(2_500)
+                compose.waitForIdle()
+                assertEquals(0, compose.onAllNodesWithText("Copied").fetchSemanticsNodes().size)
+                assertEquals("at $w dp the row's height stays when Copied goes", row.height, rowBounds(coordinates).height, 0.5f)
+            }
+        }
+
+        // Berlin from a 200 dp split screen to a 412 dp phone, and Sydney's longer ones from 280 dp.
+        assertSteadyAcrossTheTap("52.5163, 13.3777", 200..412 step 4)
+        compose.runOnUiThread { shownPage = pageAt(-33.86882, 151.20929) }
+        compose.waitForIdle()
+        assertSteadyAcrossTheTap("-33.86882, 151.20929", 280..412 step 4)
+        // Short coordinates: "Copied" is the longer word and must still fit in one line, also below
+        // 200 dp, where beside the pin and the copy icon it would break "Copie" / "d".
+        compose.runOnUiThread { shownPage = pageAt(0.0, 0.0) }
+        compose.waitForIdle()
+        assertSteadyAcrossTheTap("0, 0", 160..412 step 4)
+        compose.runOnUiThread { shownPage = pageAt(51.0, 0.0) }
+        compose.waitForIdle()
+        assertSteadyAcrossTheTap("51, 0", 160..412 step 4)
     }
 
     /**
      * The "Look it up on" rows ("Search on Tripadvisor", "Search on Booking.com")
      * keep every word whole from a 200 dp split screen to a 412 dp phone: where a word would not fit
      * beside the row's icon, the icon steps aside, as the coordinates row's pin does. Where it fits, the
-     * icon stays, and the rows of the section start at the same edge. Only a word wider than the whole
-     * row may break.
+     * icon stays, and the rows of the section start at the same edge. A site name wider than the whole
+     * row breaks after its dot ("Booking." / "com"), never between two letters.
      */
     @Test
     fun thePlacePagesLookUpRowsBreakNoWordInTheMiddle() {
@@ -642,22 +731,15 @@ class FactsWrapLargeFontTest {
                 compose.waitForIdle()
                 for (row in texts) {
                     val layout = layoutOf(row)
-                    val input = layout.layoutInput
-                    val measurer = TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
-                    val rowWidthPx = with(input.density) { (w - 32).dp.toPx() }
+                    // The drawn text: a site name's dot may carry a break ("Booking.\u200Bcom").
+                    val drawn = layout.layoutInput.text.text
                     for (line in 0 until layout.lineCount - 1) {
                         val start = layout.getLineStart(line)
                         val end = layout.getLineEnd(line)
-                        if (!row[end - 1].isLetterOrDigit() || !row[end].isLetterOrDigit()) continue
-                        // Only a word wider than the whole row ("Booking.com" at 200 dp) may break.
-                        val wordStart = row.lastIndexOf(' ', end - 1) + 1
-                        val wordEnd = row.indexOf(' ', end).let { if (it < 0) row.length else it }
-                        val word = row.substring(wordStart, wordEnd)
-                        val wordPx = measurer.measure(word, input.style, softWrap = false, maxLines = 1).size.width
                         assertTrue(
-                            "at $w dp '$row' breaks inside a word: '${row.substring(start, end)}' / " +
-                                "'${row.substring(end, layout.getLineEnd(line + 1))}'",
-                            wordPx > rowWidthPx,
+                            "at $w dp '$row' breaks inside a word: '${drawn.substring(start, end)}' / " +
+                                "'${drawn.substring(end, layout.getLineEnd(line + 1))}'",
+                            !drawn[end - 1].isLetterOrDigit() || !drawn[end].isLetterOrDigit(),
                         )
                     }
                 }
@@ -676,6 +758,29 @@ class FactsWrapLargeFontTest {
         compose.runOnUiThread { shownPage = pageOf("tourism/hotel") }
         compose.waitForIdle()
         assertRowsWhole(listOf("Search on Booking.com") + rows)
+        // At 200 dp "Booking.com" is wider than the row: it breaks after its dot, and TalkBack still reads it whole.
+        compose.runOnUiThread { width = 200 }
+        compose.waitForIdle()
+        val booking = layoutOf("Search on Booking.com")
+        val lines =
+            (0 until booking.lineCount).map {
+                booking.layoutInput.text.text.substring(
+                    booking.getLineStart(it),
+                    booking.getLineEnd(it),
+                )
+            }
+        assertTrue(
+            "at 200 dp 'Booking.com' breaks after its dot: $lines",
+            lines.zipWithNext().any { (a, b) -> a.endsWith("Booking.\u200B") && b.startsWith("com") },
+        )
+        val row =
+            compose
+                .onNodeWithText("Search on Booking.com")
+                .assertHasClickAction()
+                .fetchSemanticsNode()
+                .config
+        assertEquals(listOf("Search on Booking.com"), row[SemanticsProperties.Text].map { it.text })
+        assertEquals("Search on Booking.com", row[SemanticsActions.OnClick].label)
     }
 
     /** A place page for an OSM node with [facts] on its card, as [thePlacePagesFactsNeverStartALineWithTheDot] shows it. */
@@ -1797,6 +1902,43 @@ class FactsWrapLargeFontTest {
             .onNodeWithTag(tag, useUnmergedTree = true)
             .fetchSemanticsNode()
             .boundsInRoot.left
+
+    /**
+     * "Copied" is drawn over the (hidden) [coordinates] from their start edge (the right one when
+     * [rtl]), within their height; it may be wider than short coordinates such as "0, 0".
+     */
+    private fun assertCopiedInPlaceOf(
+        coordinates: String,
+        rtl: Boolean = false,
+    ) {
+        val coords = coordinatesBounds(coordinates)
+        val copied = bounds("Copied")
+        if (rtl) {
+            assertEquals("Copied starts at the coordinates' right edge", coords.right, copied.right, 0.5f)
+        } else {
+            assertEquals("Copied starts at the coordinates' left edge", coords.left, copied.left, 0.5f)
+        }
+        assertTrue(
+            "Copied ($copied) sits within the coordinates' height ($coords)",
+            copied.top >= coords.top - 0.5f && copied.bottom <= coords.bottom + 0.5f,
+        )
+    }
+
+    /** The coordinates row's text: under "Copied" it is hidden from TalkBack and found by its tag. */
+    private fun coordinatesNode(coordinates: String) =
+        if (compose.onAllNodesWithText("Copied").fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithText(coordinates, useUnmergedTree = true)
+        } else {
+            compose.onNodeWithTag(COORDINATES_UNDER_COPIED_TAG, useUnmergedTree = true)
+        }.fetchSemanticsNode()
+
+    private fun coordinatesBounds(coordinates: String) = coordinatesNode(coordinates).boundsInRoot
+
+    private fun coordinatesLayout(coordinates: String): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        coordinatesNode(coordinates).config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        return results.single()
+    }
 
     private fun top(text: String) = bounds(text).top
 

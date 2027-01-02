@@ -693,14 +693,29 @@ class PlacePageController(
         val lookup = fuelPrices ?: return
         val current = _state.value?.takeIf { it.place.uri == place.uri } ?: return
         val point = place.point ?: current.card?.point ?: return
-        // Re-evaluate country-wide legal max prices when OSM fuel:* tags later arrive from card or
+        // Re-evaluate country-wide prices when OSM fuel:* tags later arrive from card or
         // kept details, while keeping matched station-level prices untouched.
-        if (current.fuelPrices != null && !current.fuelPrices.isCountryMax) return
+        if (current.fuelPrices != null && !current.fuelPrices.isCountryWide) return
         val looksFuel =
             place.source == PlaceSource.FuelPrice ||
                 isFuelStation(place.category, current.card?.category, current.osmFacts)
         if (!looksFuel) return
-        val facts = current.osmFacts ?: place.facts
+        val baseFacts = current.osmFacts ?: place.facts
+        val cardIdentityFacts =
+            current.card
+                ?.facts
+                ?.filterKeys { key ->
+                    key.equals("brand", ignoreCase = true) ||
+                        key.equals("brand:zh", ignoreCase = true) ||
+                        key.equals("brand:en", ignoreCase = true) ||
+                        key.equals("operator", ignoreCase = true) ||
+                        key.equals("operator:zh", ignoreCase = true) ||
+                        key.equals("operator:en", ignoreCase = true) ||
+                        key.equals("name:zh", ignoreCase = true) ||
+                        key.equals("name:en", ignoreCase = true) ||
+                        key.equals("addr:country", ignoreCase = true)
+                }.orEmpty()
+        val facts = if (cardIdentityFacts.isEmpty()) baseFacts else baseFacts + cardIdentityFacts
         val fuelTagSig =
             to.pubky.maps.fuel
                 .fuelTagSignature(facts)
@@ -708,7 +723,21 @@ class PlacePageController(
             to.pubky.maps.fuel
                 .explicitFuelCountryCode(facts)
                 .orEmpty()
-        val key = "${place.uri}|${current.card?.name ?: place.name}|${facts["brand"]}|${point.lat},${point.lon}|$addrCountry|$fuelTagSig"
+
+        fun tagIgnoreCase(key: String): String =
+            (facts[key] ?: facts.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value).orEmpty()
+        val identitySig =
+            listOf(
+                tagIgnoreCase("brand"),
+                tagIgnoreCase("brand:zh"),
+                tagIgnoreCase("brand:en"),
+                tagIgnoreCase("operator"),
+                tagIgnoreCase("operator:zh"),
+                tagIgnoreCase("operator:en"),
+                tagIgnoreCase("name:zh"),
+                tagIgnoreCase("name:en"),
+            ).joinToString("|")
+        val key = "${place.uri}|${current.card?.name ?: place.name}|$identitySig|${point.lat},${point.lon}|$addrCountry|$fuelTagSig"
         if (fuelLookupKey == key) return
         fuelLookupKey = key
         fuelJob?.cancel()
@@ -724,7 +753,7 @@ class PlacePageController(
                 update(place) { state ->
                     when {
                         found != null -> state.copy(fuelPrices = found)
-                        state.fuelPrices?.isCountryMax == true -> state.copy(fuelPrices = null)
+                        state.fuelPrices?.isCountryWide == true -> state.copy(fuelPrices = null)
                         else -> state
                     }
                 }

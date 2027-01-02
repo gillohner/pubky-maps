@@ -24,6 +24,8 @@ import java.nio.file.Files
 import java.util.zip.GZIPOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -1353,5 +1355,131 @@ class FuelCountryDetectionTest {
                     ),
                 )
             assertEquals("cre-2041", oxxoMatch?.station?.id)
+        }
+
+    @Test
+    fun taiwanCpcListPricesResolveViaRealCountryPolygonsAndTagFiltering() =
+        runTest {
+            CountryLanguages.clearLoadedForTest()
+            registerBundledSearchAssets()
+            val now = 1_798_934_400L
+            val effectiveAt = 1_798_387_200L
+            val twBundle =
+                """
+                {
+                  "country": "tw",
+                  "currency": "TWD",
+                  "fetchedAt": $now,
+                  "sourceUpdatedAt": $now,
+                  "stations": [],
+                  "listPrices": [
+                    {"grade": "diesel", "price": 29.9, "at": $effectiveAt},
+                    {"grade": "petrol92", "price": 31.2, "at": $effectiveAt},
+                    {"grade": "petrol95", "price": 32.7, "at": $effectiveAt},
+                    {"grade": "petrol98", "price": 34.7, "at": $effectiveAt}
+                  ]
+                }
+                """.trimIndent()
+            val gz = gzip(twBundle)
+            val sha = gz.toByteString().sha256().hex()
+            val meta =
+                FuelCountryMeta(
+                    country = "tw",
+                    sourceName = "CPC Corporation, Taiwan",
+                    sourceUrl = "https://www.cpc.com.tw/",
+                    currency = "TWD",
+                    rhythmHours = 24,
+                    priceRhythmHours = 192,
+                    fetchedAt = now,
+                    sourceUpdatedAt = now,
+                    stationCount = 0,
+                    file = "tw-${sha.take(8)}.json.gz",
+                    sha256 = sha,
+                    sizeBytes = gz.size.toLong(),
+                )
+            val manifest = FuelManifest(version = 1, builtAt = now, countries = listOf(meta))
+            val repo =
+                FuelPriceRepository(
+                    source =
+                        object : FuelPriceSource {
+                            override suspend fun manifest(servers: List<String>) = SourceAnswer.Answered(manifest, "https://fuel.example")
+
+                            override suspend fun countryFile(
+                                servers: List<String>,
+                                file: String,
+                                expectedSha256: String,
+                            ) = SourceAnswer.Answered(gz, "https://fuel.example")
+                        },
+                    cache = null,
+                    servers = { listOf("https://fuel.example") },
+                    gunzip = ::inflateZlibOrGzip,
+                    nowMillis = { now * 1_000L },
+                    io = StandardTestDispatcher(testScheduler),
+                )
+
+            assertEquals(
+                listOf("tw"),
+                repo.countriesForArea(SearchArea(centre = GeoPoint(25.0330, 121.5654), zoom = 12.0, halfDiagonalMeters = 5_000.0)),
+            )
+
+            val taipeiMatch =
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/910001",
+                        name = "CPC Taipei Station",
+                        point = GeoPoint(25.0330, 121.5654),
+                        osm = OsmId(OsmType.Node, 910001),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "fuel:octane_92" to "yes", "fuel:octane_95" to "yes"),
+                    ),
+                )
+            assertNotNull(taipeiMatch)
+            assertFalse(taipeiMatch.isCountryMax)
+            assertTrue(taipeiMatch.isCountryList)
+            assertEquals("list:tw", taipeiMatch.station.id)
+            assertEquals(listOf(FuelGrade.Petrol92, FuelGrade.Petrol95), taipeiMatch.station.prices.map { it.grade })
+            assertEquals("NT$31.20/L", taipeiMatch.bestPriceFor(FuelGrade.Petrol92)?.formattedPrice(includeLiterUnit = true))
+
+            // CPC matched by operator only, while Formosa, Costco, and unbranded stations in Taipei get null.
+            assertNotNull(
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/910002",
+                        name = "加油站",
+                        point = GeoPoint(25.0330, 121.5654),
+                        osm = OsmId(OsmType.Node, 910002),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "operator" to "中油"),
+                    ),
+                ),
+            )
+            assertNull(
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/910003",
+                        name = "Formosa Taipei",
+                        point = GeoPoint(25.0330, 121.5654),
+                        osm = OsmId(OsmType.Node, 910003),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel", "brand" to "Formosa"),
+                    ),
+                ),
+            )
+            assertNull(
+                repo.lookupForPlace(
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/910004",
+                        name = "Petrol station",
+                        point = GeoPoint(25.0330, 121.5654),
+                        osm = OsmId(OsmType.Node, 910004),
+                        source = PlaceSource.Map,
+                        category = "Petrol station",
+                        facts = mapOf("amenity" to "fuel"),
+                    ),
+                ),
+            )
         }
 }

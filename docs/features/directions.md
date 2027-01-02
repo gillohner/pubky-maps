@@ -651,13 +651,13 @@ planning fades out under them; when it ends they slide out again and route plann
   measured from your position to the point of the route 15 km past the farthest of them (or to the
   next stop or the destination when that is nearer), so trips of any length get minutes; they sort
   by fewest detour minutes then distance ahead. For **Fuel** in supported
-  countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `mx`, and Western Australia in `au`; Luxembourg and Belgium
-  show `"At most: …"` legal maximums when a station has no own price, respecting `addr:country` first
-  and withholding untagged legal maximums within 3 km of another country's border), official prices
+  countries (`fr`, `es`, `it`, `at`, `pt`, `si`, `hr`, `dk`, `lu`, `be`, `is`, `mx`, `tw`, and Western Australia in `au`; Luxembourg and Belgium
+  show `"At most: …"` legal maximums and Taiwan shows `"CPC list: …"` official retail list prices on CPC stations when a station has no own price, respecting `addr:country` first
+  and withholding untagged country-wide prices within 3 km of another country's border), official prices
   attach inline with a **Cheapest** chip and fuel grade menu (defaulting to **Settings → My vehicle**'s
   fuel when no grade is named, updating if **My vehicle** changes until you pick a grade manually,
-  and never showing legal-maximum or missing-feed prices as price pills) whenever at least one
-  corridor station has a real station-level pump price (legal-maximum-only stations sort after real
+  and never showing country-wide or missing-feed prices as price pills) whenever at least one
+  corridor station has a real station-level pump price (country-wide-only stations sort after real
   pump prices under **Cheapest** and never turn **Cheapest** on alone); **Map data** names the price
   feed while results are shown, and stations without loaded prices keep their OpenStreetMap details
   with no missing-price text.

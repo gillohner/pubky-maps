@@ -39,8 +39,9 @@ import to.pubky.maps.search.SearchJson
 import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.geoPointOrNull
-import to.pubky.maps.search.matchesRequiredFacts
+import to.pubky.maps.search.matchesNormalizedRequiredFacts
 import to.pubky.maps.search.normalizeForMatch
+import to.pubky.maps.search.normalizeRequiredFacts
 import to.pubky.maps.search.umlautSpellingFolded
 import to.pubky.maps.search.umlautsSpelled
 import kotlin.concurrent.Volatile
@@ -289,7 +290,8 @@ internal class RegionSearchFile private constructor(
                 }.keys
                 .sorted()
         if (ofKinds.isEmpty()) return emptyList()
-        if (requiredFacts.isNotEmpty()) return placesByTagsWithFacts(ofKinds, area, requiredFacts)
+        val normalizedRequired = normalizeRequiredFacts(requiredFacts) ?: return emptyList()
+        if (normalizedRequired.isNotEmpty()) return placesByTagsWithFacts(ofKinds, area, normalizedRequired)
         val limit = WordSearch.RESULTS.toLong()
         val at = area.centre
         val near = Near(at)
@@ -370,7 +372,7 @@ internal class RegionSearchFile private constructor(
                             } catch (_: IllegalArgumentException) {
                                 return@query null
                             }
-                        if (!facts.matchesRequiredFacts(requiredFacts)) return@query null
+                        if (!facts.matchesNormalizedRequiredFacts(requiredFacts)) return@query null
                         r to facts
                     }.filterNotNull()
             if (rows.isEmpty()) return emptyList()
