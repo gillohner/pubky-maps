@@ -20,9 +20,12 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.net.OfflineMode
 import to.pubky.maps.osm.LocalCreatedOsmPlace
 import to.pubky.maps.osm.LocalOsmEdit
+import to.pubky.maps.osm.OsmSiteKind
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.OvernightSpotExtras
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.distanceMeters
+import to.pubky.maps.write.overnightSiteKind
 import kotlin.time.Clock
 
 /** The OSM details a card brings; null when there is no card or it has none. */
@@ -164,6 +167,22 @@ data class PlacePageState(
 
     private val baseOsmFacts: Map<String, String>?
         get() = if (cardOsm != null) card?.facts else nonCardOsmFacts
+
+    /**
+     * All OSM tags needed to resolve car-park overnight rules and posted restrictions, including
+     * Pinakes [card] tags even when [card] carries no full [OsmDetails] block, with any optimistic
+     * [localOsmEdit] applied on top.
+     */
+    internal fun parkingRuleFacts(): Map<String, String>? {
+        if (cardOsm != null) return osmFacts
+        val merged = card?.facts.orEmpty() + nonCardOsmFacts.orEmpty()
+        val local = localOsmEdit
+        return when {
+            local != null -> local.patch.applyTo(merged)
+            merged.isNotEmpty() -> merged
+            else -> null
+        }
+    }
 
     /**
      * The OSM tags active for this page: the card's facts when the card carries OSM details, else
@@ -333,6 +352,7 @@ class PlacePageController(
                         chargerStatus = if (resolvedStatus) initialChargerStatus else current.chargerStatus,
                     )
                 if (lookUp) localityJob = scope.launch { loadLocality(place) }
+                scope.launch { ensureParkingBoundariesLoaded(place) }
             }
             return
         }
@@ -529,6 +549,7 @@ class PlacePageController(
             // Marked at once, so a dropped pin's page does not offer "Dropped pin" alone as its summary to a save.
             update(place) { it.copy(keptDetails = kept, loading = emptySet(), localityLoading = needsLocality(place)) }
             if (kept != null) maybeLoadFuelPrices(place)
+            ensureParkingBoundariesLoaded(place)
             if (place.source == PlaceSource.ChargerStatus) {
                 loadChargerStatus(place, card = null, keptFacts = null)
             }
@@ -625,6 +646,7 @@ class PlacePageController(
             } else {
                 launch { loadGuides(place, card, keptFacts, checkedKept, clearIfEmpty = answer is SourceAnswer.Answered) }
                 launch { loadChargerStatus(place, card, keptFacts) }
+                launch { ensureParkingBoundariesLoaded(place) }
             }
             launch { loadSocial(place, card, viewer) }
         }
@@ -667,6 +689,27 @@ class PlacePageController(
         coroutineScope {
             launch { loadGuides(place, card, keptFacts, checkedKept = true, clearIfEmpty = resolved is SourceAnswer.Answered) }
             launch { loadChargerStatus(place, card, keptFacts) }
+            launch { ensureParkingBoundariesLoaded(place) }
+        }
+    }
+
+    /**
+     * Loads bundled country and (inside Switzerland) Swiss canton polygons off the main thread when
+     * opening a car park, so [overnightSleepingRuleFor] resolves offline without blocking UI.
+     */
+    private suspend fun ensureParkingBoundariesLoaded(place: PlaceRef) {
+        val current = _state.value?.takeIf { it.place.uri == place.uri } ?: return
+        if (current.overnightSiteKind() != OsmSiteKind.Parking) return
+        val point = current.place.point ?: current.card?.point ?: return
+        CountryLanguages.ensureLoaded(io)
+        val explicitCountry =
+            current
+                .parkingRuleFacts()
+                ?.get("addr:country")
+                ?.trim()
+                ?.uppercase()
+        if (explicitCountry == "CH" || CountryLanguages.countryCodeIfLoaded(point) == "CH") {
+            SwissCantons.ensureLoaded(io)
         }
     }
 

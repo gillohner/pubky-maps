@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeout
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import to.pubky.maps.place.PlaceTimeZones
+import to.pubky.maps.place.SwissCantons
 import to.pubky.maps.routing.EmissionZoneStore
 import to.pubky.maps.search.CategoryPresets
 import to.pubky.maps.search.CountryLanguages
@@ -119,6 +120,17 @@ class BundledAssetLoaderTest {
             isLoaded = { PlaceTimeZones.version.value > 0 },
             version = PlaceTimeZones.version,
             ensureLoaded = PlaceTimeZones::ensureLoaded,
+        )
+    }
+
+    @Test
+    fun cancelledCallerWithAbandonedDispatcherNeverDeadlocksSwissCantons() {
+        verifyAbandonedDispatcherNeverDeadlocks(
+            assetPath = "place/ch-cantons.tsv.gz",
+            clear = SwissCantons::clearLoadedForTest,
+            isLoaded = SwissCantons::isLoaded,
+            version = SwissCantons.version,
+            ensureLoaded = SwissCantons::ensureLoaded,
         )
     }
 

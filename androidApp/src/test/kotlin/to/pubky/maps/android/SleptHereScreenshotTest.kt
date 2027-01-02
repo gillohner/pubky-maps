@@ -12,10 +12,13 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.fontScale
 import com.github.takahirom.roborazzi.size
 import com.github.takahirom.roborazzi.uiMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -40,6 +43,8 @@ import to.pubky.maps.place.PlaceSocial
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.PlaceWriteActions
 import to.pubky.maps.place.RemoteImageContent
+import to.pubky.maps.place.SwissCantons
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.write.ComposerMode
 import to.pubky.maps.write.OwnData
@@ -62,6 +67,14 @@ import to.pubky.maps.write.roundedSpot
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @OptIn(ExperimentalRoborazziApi::class)
 class SleptHereScreenshotTest {
+    @Before
+    fun loadRegionPolygons() {
+        runBlocking {
+            CountryLanguages.ensureLoaded(Dispatchers.Unconfined)
+            SwissCantons.ensureLoaded(Dispatchers.Unconfined)
+        }
+    }
+
     private enum class Device(
         val widthDp: Int,
         val heightDp: Int,

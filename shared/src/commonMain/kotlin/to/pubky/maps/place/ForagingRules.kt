@@ -493,7 +493,7 @@ private fun swissRule(state: String?): ForagingRule {
     }
 }
 
-private val SWISS_CANTON_NAMES =
+internal val SWISS_CANTON_NAMES =
     mapOf(
         "AG" to "Aargau",
         "AI" to "Appenzell Innerrhoden",

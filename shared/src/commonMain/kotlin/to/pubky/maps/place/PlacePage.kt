@@ -125,6 +125,7 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -143,9 +144,11 @@ import to.pubky.maps.links.OpenInAction
 import to.pubky.maps.net.AllowedPhotoOriginKey
 import to.pubky.maps.net.PublicPhotoRedirectsKey
 import to.pubky.maps.net.SameOriginImageRedirectsKey
+import to.pubky.maps.osm.OsmSiteKind
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.TransitLegMode
 import to.pubky.maps.routing.TransitStopPoint
+import to.pubky.maps.search.CountryLanguages
 import to.pubky.maps.search.PlaceKind
 import to.pubky.maps.search.icon
 import to.pubky.maps.ui.AppDropdownMenu
@@ -183,6 +186,7 @@ import to.pubky.maps.write.inlineTagInput
 import to.pubky.maps.write.isOvernightSite
 import to.pubky.maps.write.isOvernightStayPlace
 import to.pubky.maps.write.mergeOwnTags
+import to.pubky.maps.write.overnightSiteKind
 import to.pubky.maps.write.ownPostRows
 import to.pubky.maps.write.parseSleptHerePost
 import to.pubky.maps.write.pendingText
@@ -716,6 +720,23 @@ fun PlaceSections(
         rawWebsitePreview?.let { preview ->
             if (websiteImageRejected) preview.copy(imageUrl = null) else preview
         }
+    val countriesVersion by CountryLanguages.version.collectAsStateWithLifecycle()
+    val cantonsVersion by SwissCantons.version.collectAsStateWithLifecycle()
+    val isCarPark = page.overnightSiteKind() == OsmSiteKind.Parking
+    val carParkPoint = (page.place.point ?: page.card?.point).takeIf { isCarPark }
+    val explicitCountry =
+        page
+            .parkingRuleFacts()
+            ?.get("addr:country")
+            ?.trim()
+            ?.uppercase()
+    LaunchedEffect(isCarPark, carParkPoint, explicitCountry) {
+        if (!isCarPark || carParkPoint == null) return@LaunchedEffect
+        CountryLanguages.ensureLoaded()
+        if (explicitCountry == "CH" || CountryLanguages.countryCodeIfLoaded(carParkPoint) == "CH") {
+            SwissCantons.ensureLoaded()
+        }
+    }
     Column(modifier) {
         val writes = actions.writes
         val viewer = writes?.viewer ?: page.viewer
@@ -860,6 +881,13 @@ fun PlaceSections(
                         context = context,
                         actions = actions,
                     )
+                }
+                val sleepingRule =
+                    remember(page, countriesVersion, cantonsVersion) {
+                        overnightSleepingRuleFor(page)
+                    }
+                sleepingRule?.let { rule ->
+                    SleepingInVehicleSection(rule, actions.onOpenLink)
                 }
             }
         }
@@ -1569,6 +1597,70 @@ private fun DetailsSection(
             )
         }
         coordinates?.let { CoordinatesRow(it) }
+    }
+}
+
+/**
+ * Canton or country rules on sleeping in a parked vehicle, shown on car parks only with the
+ * verified source and check date (or a plain global fallback elsewhere), always letting posted
+ * signs and municipal bylaws take priority.
+ */
+@Composable
+private fun SleepingInVehicleSection(
+    rule: OvernightSleepingRule,
+    onOpenLink: (String) -> Unit,
+) {
+    Column {
+        SectionTitle("Sleeping in a vehicle")
+        rule.regionLabel?.let { region ->
+            Text(
+                region,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
+            )
+        }
+        Text(
+            rule.summary,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
+        )
+        rule.localTagNotice?.let { notice ->
+            Text(
+                notice,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
+            )
+        }
+        val sourceLine =
+            listOfNotNull(
+                rule.source?.let { "Source: $it" },
+                rule.checkedDate?.let { unbrokenFact("Checked $it") },
+            ).joinToString(FACT_SEPARATOR)
+        if (sourceLine.isNotEmpty()) {
+            val safeUrl = rule.sourceUrl?.let(::httpLink)
+            if (safeUrl != null) {
+                Text(
+                    sourceLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = TouchTarget)
+                            .clickable(onClickLabel = "Open source", role = Role.Button) { onOpenLink(safeUrl) }
+                            .padding(horizontal = Space.lg, vertical = Space.xs)
+                            .wrapContentHeight(Alignment.CenterVertically),
+                )
+            } else {
+                SmallText(
+                    sourceLine,
+                    modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
+                )
+            }
+        }
     }
 }
 
