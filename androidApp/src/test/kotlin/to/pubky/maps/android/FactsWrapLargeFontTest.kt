@@ -741,6 +741,47 @@ class FactsWrapLargeFontTest {
     }
 
     @Test
+    fun aType2OnlyChargersLiveAvailabilityBreaksNoWordInTheMiddle() {
+        showOsmPlacePage(
+            name = "Laadpaal",
+            type = "Charging station",
+            category = "amenity/charging_station",
+            facts = mapOf("amenity" to "charging_station"),
+            chargerStatus =
+                LiveChargerStatus(
+                    stationId = "ev-type2",
+                    point = GeoPoint(52.5163, 13.3777),
+                    connectors = listOf(ChargerConnectorAvailability("type2", "Type 2", 6, 2, 22.0)),
+                    fetchedAtMs = 1_795_600_000_000L,
+                ),
+        )
+        compose.onNodeWithText("Live availability").assertExists()
+        compose.onNodeWithText("2 of 6 available").assertExists()
+        // At narrow split-screen widths and 200 % font on a Type 2-only charger, "available" needs
+        // the bolt's width too; measuring only plug labels left the bolt in place and broke "available".
+        for (w in 180..412 step 2) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            // The page's coordinates row is not part of the section.
+            assertNoWordBreaksInTheMiddle(w, except = setOf("52.5163, 13.3777"))
+            assertWhole("Type 2 22\u00A0kW", w)
+            assertWhole("2 of 6 available", w)
+        }
+        val labelLeft = { text: String ->
+            compose
+                .onNodeWithText(text, useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.left
+        }
+        compose.runOnUiThread { width = 180 }
+        compose.waitForIdle()
+        val narrowLeft = labelLeft("Type 2 22\u00A0kW")
+        compose.runOnUiThread { width = 412 }
+        compose.waitForIdle()
+        assertTrue("on a phone the bolt stands before the label", labelLeft("Type 2 22\u00A0kW") > narrowLeft)
+    }
+
+    @Test
     fun aCampsitesVehicleLimitsKeepTheirUnits() {
         showOsmPlacePage(
             name = "Stellplatz am See",

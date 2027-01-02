@@ -1712,21 +1712,26 @@ private fun LiveAvailabilitySection(
             style = SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline),
         )
     val labelStyle = MaterialTheme.typography.bodyLarge
+    val countStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
     val labels = status.connectors.map { keepUnitSpaces(it.plugText()) }
-    val longestLabelWordPx = rememberLongestWordWidthPx(labels.map { it to labelStyle })
+    val counts = status.connectors.map { it.availabilityText() }
+    val longestWordPx =
+        rememberLongestWordWidthPx(
+            labels.map { it to labelStyle } + counts.map { it to countStyle },
+        )
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val sectionPx = constraints.maxWidth
         Column {
             SectionTitle("Live availability")
-            // A plug name wider than the room beside the bolt ("CHAdeMO" at 200 % font on a split
-            // screen) would break inside itself; then every row drops the bolt, a decoration the
-            // section's title already says, so the labels keep one start and read whole. Each part
-            // is rounded as the row's layout rounds it.
+            // A plug name or availability word wider than the room beside the bolt ("CHAdeMO" or
+            // "available" at 200 % font on a narrow split screen) would break inside itself; then
+            // every row drops the bolt, a decoration the section's title already says, so the
+            // labels keep one start and read whole. Each part is rounded as the row's layout rounds it.
             val besideBoltPx =
                 with(LocalDensity.current) {
                     sectionPx - 2 * Space.lg.roundToPx() - LIVE_AVAILABILITY_ICON_SIZE.roundToPx() - Space.md.roundToPx()
                 }
-            val showBolt = longestLabelWordPx <= besideBoltPx
+            val showBolt = longestWordPx <= besideBoltPx
             status.connectors.forEachIndexed { index, connector ->
                 val countColor = if (connector.available > 0) successColor else MaterialTheme.colorScheme.error
                 Row(
@@ -1758,8 +1763,8 @@ private fun LiveAvailabilitySection(
                         },
                         action = {
                             Text(
-                                connector.availabilityText(),
-                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                counts[index],
+                                style = countStyle,
                                 color = countColor,
                             )
                         },
