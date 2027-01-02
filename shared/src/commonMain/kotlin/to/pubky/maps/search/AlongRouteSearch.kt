@@ -797,11 +797,11 @@ class AlongRouteController(
                         withFacts
                     } else {
                         withFacts.filter { row ->
-                            row.place.facts.matchesRequiredFacts(category.requiredFacts) ||
+                            category.admitsRequiredFacts(row.place.facts) ||
                                 (
                                     row.place.osm
                                         ?.let(mergedFactsByOsm::get)
-                                        ?.matchesRequiredFacts(category.requiredFacts) == true
+                                        ?.let(category::admitsRequiredFacts) == true
                                 )
                         }
                     }

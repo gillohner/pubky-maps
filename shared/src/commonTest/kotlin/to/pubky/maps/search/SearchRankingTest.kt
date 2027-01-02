@@ -1686,6 +1686,105 @@ class SearchRankingTest {
         )
         assertEquals(0, withoutHeight.hiddenTooShortCount)
         assertEquals(emptySet(), withoutHeight.hiddenTooShortOsmIds)
+
+        // Tag-filter searches read Pinakes cards with kept facts in the app.
+        val pinakesCards =
+            listOf(
+                PinakesPlace(
+                    uri = "https://pubky.example/p/low-camp",
+                    name = "狭いキャンプ場",
+                    point = GeoPoint(35.682, 139.767),
+                    type = "Campground",
+                    osm = lowSiteOsm,
+                    collections = 1,
+                    rank = 0,
+                    typePath = listOf("Thing", "Place", "Campground"),
+                ),
+                PinakesPlace(
+                    uri = "https://pubky.example/p/low-park",
+                    name = "低い駐車場",
+                    point = GeoPoint(35.683, 139.767),
+                    type = "ParkingFacility",
+                    osm = lowCarParkOsm,
+                    collections = 1,
+                    rank = 1,
+                    typePath = listOf("Thing", "Place", "CivicStructure", "ParkingFacility"),
+                ),
+                PinakesPlace(
+                    uri = "https://pubky.example/p/road",
+                    name = "キャンプ通り",
+                    point = GeoPoint(35.684, 139.767),
+                    type = "LocalBusiness",
+                    osm = namedRoadOsm,
+                    collections = 1,
+                    rank = 2,
+                    typePath = listOf("Thing", "Place", "LocalBusiness"),
+                ),
+                PinakesPlace(
+                    uri = "https://pubky.example/p/fuel",
+                    name = "キャンプ給油所",
+                    point = GeoPoint(35.685, 139.767),
+                    type = "GasStation",
+                    osm = namedFuelOsm,
+                    collections = 1,
+                    rank = 3,
+                    typePath = listOf("Thing", "Place", "LocalBusiness", "GasStation"),
+                ),
+                PinakesPlace(
+                    uri = "https://pubky.example/p/fit-rv",
+                    name = "広いオートキャンプ場",
+                    point = GeoPoint(35.686, 139.767),
+                    type = "RVPark",
+                    osm = fitSiteOsm,
+                    collections = 1,
+                    rank = 4,
+                    typePath = listOf("Thing", "Place", "RVPark"),
+                ),
+            )
+        val pinakesKeptFacts =
+            mapOf(
+                lowSiteOsm to mapOf("tourism" to "camp_site", "maxheight" to "2.5"),
+                lowCarParkOsm to mapOf("amenity" to "parking", "motorhome" to "yes", "maxheight" to "2.1"),
+                namedRoadOsm to mapOf("motorhome" to "yes", "maxheight" to "2.0"),
+                namedFuelOsm to mapOf("amenity" to "fuel", "motorhome" to "designated", "maxheight" to "2.5"),
+                fitSiteOsm to mapOf("tourism" to "caravan_site", "maxheight" to "3.5"),
+            )
+        val pinakesByTagChip =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = tokyoArea,
+                photon = emptyList(),
+                pinakes = pinakesCards,
+                offline = emptyList(),
+                keptFacts = pinakesKeptFacts,
+                filters = SearchFilters(tags = listOf("quiet")),
+                category = OVERNIGHT_CATEGORY,
+                vehicleHeightMeters = 3.2,
+            )
+        assertEquals(
+            setOf("キャンプ通り", "キャンプ給油所", "広いオートキャンプ場"),
+            pinakesByTagChip.results.map { it.place.title }.toSet(),
+        )
+        assertEquals(2, pinakesByTagChip.hiddenTooShortCount)
+        assertEquals(setOf(lowSiteOsm, lowCarParkOsm), pinakesByTagChip.hiddenTooShortOsmIds)
+
+        val pinakesByTagQuery =
+            SearchRanking.rankWithMeta(
+                query = "#quiet overnight",
+                area = tokyoArea,
+                photon = emptyList(),
+                pinakes = pinakesCards,
+                offline = emptyList(),
+                keptFacts = pinakesKeptFacts,
+                category = OVERNIGHT_CATEGORY,
+                vehicleHeightMeters = 3.2,
+            )
+        assertEquals(
+            setOf("キャンプ通り", "キャンプ給油所", "広いオートキャンプ場"),
+            pinakesByTagQuery.results.map { it.place.title }.toSet(),
+        )
+        assertEquals(2, pinakesByTagQuery.hiddenTooShortCount)
+        assertEquals(setOf(lowSiteOsm, lowCarParkOsm), pinakesByTagQuery.hiddenTooShortOsmIds)
     }
 
     @Test
@@ -1814,12 +1913,14 @@ class SearchRankingTest {
                 kind = PlaceKind.Hotel,
                 tagFacts =
                     mapOf(
+                        OsmTag("amenity", "parking") to TagFacts(refused = mapOf("fee" to setOf("yes"))),
                         OsmTag(" Amenity ", "Parking") to TagFacts(required = mapOf("motorhome" to setOf("yes"))),
                     ),
             )
         val localNoMotorhome = OsmId(OsmType.Way, 9831)
         val schemaNoMotorhome = OsmId(OsmType.Way, 9832)
         val admittedMix = OsmId(OsmType.Way, 9833)
+        val refusedPaidMix = OsmId(OsmType.Way, 9835)
         val unrelatedTourism = OsmId(OsmType.Way, 9834)
         val ranked =
             SearchRanking.rankWithMeta(
@@ -1858,12 +1959,47 @@ class SearchRankingTest {
                             rank = 2,
                             typePath = listOf("Thing", "Place", "LocalBusiness"),
                         ),
+                        PinakesPlace(
+                            uri = "https://pubky.example/p/refused-paid-mix",
+                            name = "Paid Camper Park",
+                            point = GeoPoint(52.5235, 13.4085),
+                            type = "LocalBusiness",
+                            osm = refusedPaidMix,
+                            collections = 1,
+                            rank = 3,
+                            typePath = listOf("Thing", "Place", "LocalBusiness"),
+                        ),
+                        PinakesPlace(
+                            uri = "https://pubky.example/p/mixed-no",
+                            name = "Mixed Case No Park",
+                            point = GeoPoint(52.5236, 13.4086),
+                            type = "LocalBusiness",
+                            osm = OsmId(OsmType.Way, 9836),
+                            collections = 1,
+                            rank = 4,
+                            typePath = listOf("Thing", "Place", "LocalBusiness"),
+                        ),
+                        PinakesPlace(
+                            uri = "https://pubky.example/p/mixed-fee",
+                            name = "Blank Exact Fee Park",
+                            point = GeoPoint(52.5237, 13.4087),
+                            type = "LocalBusiness",
+                            osm = OsmId(OsmType.Way, 9837),
+                            collections = 1,
+                            rank = 5,
+                            typePath = listOf("Thing", "Place", "LocalBusiness"),
+                        ),
                     ),
                 category = unnormalizedCategory,
                 keptFacts =
                     mapOf(
                         localNoMotorhome to mapOf("Amenity" to "parking"),
                         admittedMix to mapOf("Amenity" to "parking;sanitary_dump_station", "motorhome" to "yes"),
+                        refusedPaidMix to mapOf("Amenity" to "parking;sanitary_dump_station", "motorhome" to "yes", "fee" to "yes"),
+                        OsmId(OsmType.Way, 9836) to
+                            mapOf("Amenity" to "parking", "motorhome" to "yes", "Motorhome" to "no"),
+                        OsmId(OsmType.Way, 9837) to
+                            mapOf("Amenity" to "parking", "motorhome" to "yes", "fee" to "", "Fee" to "yes"),
                     ),
             )
         assertEquals(listOf("Sydney Camper Park"), ranked.results.map { it.place.title })

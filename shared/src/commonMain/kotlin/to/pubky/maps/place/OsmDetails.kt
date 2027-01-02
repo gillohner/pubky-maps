@@ -1101,8 +1101,69 @@ internal fun String?.osmTagValues(): List<String> =
         ?.filter { it.isNotEmpty() }
         .orEmpty()
 
-/** The values of OpenStreetMap [key] in [this], split at `;`, trimmed, lower case and non-empty. */
-internal fun Map<String, String>.osmTagValues(key: String): List<String> = this[key].osmTagValues()
+/**
+ * The values of OpenStreetMap [key] in [this], split at `;`, trimmed, lower case and non-empty.
+ * Collects every matching entry when keys differ by case or whitespace without allocating new
+ * strings for keys that are already trimmed lowercase ASCII.
+ */
+internal fun Map<String, String>.osmTagValues(key: String): List<String> {
+    if (isEmpty()) return emptyList()
+    val normalizedKey = key.normalizedOsmKey()
+    var singleRaw: String? = null
+    var multiple: MutableList<String>? = null
+    for ((entryKey, entryValue) in this) {
+        if (!entryKey.matchesNormalizedOsmKey(normalizedKey)) continue
+        if (entryValue.isBlank()) continue
+        if (singleRaw == null) {
+            singleRaw = entryValue
+        } else {
+            if (multiple == null) {
+                multiple = singleRaw.osmTagValues().toMutableList()
+            }
+            multiple.addAll(entryValue.osmTagValues())
+        }
+    }
+    val raw = singleRaw ?: return emptyList()
+    return multiple ?: raw.osmTagValues()
+}
+
+internal fun String.normalizedOsmKey(): String {
+    if (isEmpty()) return this
+    if (this[0] <= ' ' || this[length - 1] <= ' ') return trim().lowercase()
+    for (i in 0 until length) {
+        val ch = this[i]
+        if (ch in 'A'..'Z' || ch.code >= ASCII_LIMIT) return trim().lowercase()
+    }
+    return this
+}
+
+private fun String.matchesNormalizedOsmKey(normalizedKey: String): Boolean {
+    if (this == normalizedKey) return true
+    var start = 0
+    var end = length
+    while (start < end && this[start] <= ' ') start++
+    while (end > start && this[end - 1] <= ' ') end--
+    if (end - start != normalizedKey.length) {
+        for (i in start until end) {
+            if (this[i].code >= ASCII_LIMIT) return substring(start, end).lowercase() == normalizedKey
+        }
+        return false
+    }
+    for (i in 0 until normalizedKey.length) {
+        val ch = this[start + i]
+        val expected = normalizedKey[i]
+        if (ch == expected) continue
+        if (ch in 'A'..'Z' && (ch.code + ASCII_CASE_DELTA).toChar() == expected) continue
+        if (ch.code >= ASCII_LIMIT || expected.code >= ASCII_LIMIT) {
+            return substring(start, end).lowercase() == normalizedKey
+        }
+        return false
+    }
+    return true
+}
+
+private const val ASCII_LIMIT = 128
+private const val ASCII_CASE_DELTA = 'a'.code - 'A'.code
 
 private val MOTORHOME_TOURISM_VALUES = setOf("caravan_site", "camp_site")
 private val MOTORHOME_AMENITY_VALUES = setOf("sanitary_dump_station", "water_point")

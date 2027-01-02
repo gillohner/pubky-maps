@@ -15,6 +15,7 @@ import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
+import to.pubky.maps.place.osmTagValues
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -623,5 +624,193 @@ class SearchCategoriesTest {
             assertTrue(mapOf("motorhome" to "no").matchesRequiredFacts(mapOf("motorhome" to emptySet())))
             assertFalse(mapOf("motorhome" to " ; ").matchesRequiredFacts(mapOf("motorhome" to emptySet())))
             assertFalse(mapOf("motorhome" to "yes").matchesRequiredFacts(mapOf("motorhome" to setOf(" "))))
+        }
+
+    @Test
+    fun duplicateTagFactsKeysDifferingByCaseOrWhitespaceMergeAllRules() =
+        runTest {
+            val merged =
+                SearchCategory(
+                    tags = listOf(OsmTag("amenity", "parking"), OsmTag("tourism", "caravan_site")),
+                    kind = PlaceKind.CaravanSite,
+                    tagFacts =
+                        mapOf(
+                            OsmTag("amenity", "parking") to
+                                TagFacts(
+                                    required = mapOf("Motorhome" to setOf("yes", "designated")),
+                                    refused = mapOf("access" to setOf("private")),
+                                ),
+                            OsmTag(" Amenity ", "Parking") to
+                                TagFacts(
+                                    required = mapOf(" motorhome " to setOf("designated"), "toilets" to setOf("yes")),
+                                    refused = mapOf("fee" to setOf("yes")),
+                                ),
+                        ),
+                )
+            assertFalse(merged.admits("amenity", "parking", mapOf("motorhome" to "yes", "toilets" to "yes")))
+            assertFalse(merged.admits("amenity", "parking", mapOf("motorhome" to "designated", "toilets" to "yes", "access" to "private")))
+            assertFalse(merged.admits("amenity", "parking", mapOf("motorhome" to "designated", "toilets" to "yes", "fee" to "yes")))
+            assertTrue(merged.admits("amenity", "parking", mapOf("motorhome" to "designated", "toilets" to "yes")))
+            assertTrue(merged.admits("amenity", "parking", mapOf(" Motorhome " to "Designated", "TOILETS" to "YES")))
+            assertEquals(listOf(OsmTag("tourism", "caravan_site")), merged.withoutFactRules()?.tags)
+            assertEquals(
+                listOf(OsmTag("amenity", "parking"), OsmTag("tourism", "caravan_site")),
+                merged.normalizedRuleTags,
+            )
+            assertEquals(
+                setOf("amenity" to "parking", "tourism" to "caravan_site"),
+                merged.normalizedRulePairs,
+            )
+
+            val asked = mutableListOf<Pair<List<OsmTag>, Map<String, Set<String>>>>()
+            val fakeSearch =
+                object : OfflinePlaceSearch {
+                    override suspend fun search(
+                        query: String,
+                        area: SearchArea,
+                    ): List<OfflinePlace> = emptyList()
+
+                    override suspend fun searchCategory(
+                        tags: List<OsmTag>,
+                        area: SearchArea,
+                        requiredFacts: Map<String, Set<String>>,
+                    ): List<OfflinePlace> {
+                        asked += tags to requiredFacts
+                        return emptyList()
+                    }
+                }
+            val berlin = SearchArea(GeoPoint(52.5200, 13.4050), zoom = 14.0, halfDiagonalMeters = 1_500.0)
+            fakeSearch.searchCategoryByRules(merged, berlin)
+            assertEquals(
+                listOf(
+                    listOf(OsmTag("tourism", "caravan_site")) to emptyMap(),
+                    listOf(OsmTag("amenity", "parking")) to
+                        mapOf("motorhome" to setOf("designated"), "toilets" to setOf("yes")),
+                ),
+                asked,
+            )
+
+            val plainUnnormalized =
+                SearchCategory(
+                    tags = listOf(OsmTag(" Amenity ", "Fuel"), OsmTag("amenity", "fuel")),
+                    kind = PlaceKind.Fuel,
+                    requiredFacts = mapOf(" Fuel:LPG " to setOf(" YES ", "Only")),
+                )
+            asked.clear()
+            fakeSearch.searchCategoryByRules(plainUnnormalized, berlin)
+            assertEquals(
+                listOf(listOf(OsmTag("amenity", "fuel")) to mapOf("fuel:lpg" to setOf("yes", "only"))),
+                asked,
+            )
+
+            val contradictory =
+                SearchCategory(
+                    tags = listOf(OsmTag("amenity", "parking")),
+                    kind = PlaceKind.Parking,
+                    tagFacts =
+                        mapOf(
+                            OsmTag("amenity", "parking") to TagFacts(required = mapOf("motorhome" to setOf("yes"))),
+                            OsmTag(" Amenity ", "Parking") to TagFacts(required = mapOf("motorhome" to setOf("no"))),
+                        ),
+                )
+            assertFalse(contradictory.admits("amenity", "parking", mapOf("motorhome" to "yes")))
+            asked.clear()
+            fakeSearch.searchCategoryByRules(contradictory, berlin)
+            assertEquals(emptyList(), asked)
+        }
+
+    @Test
+    fun osmTagValuesCollectsAllMatchingSpellingsAndRefusesMixedNo() {
+        assertEquals(emptyList(), emptyMap<String, String>().osmTagValues("motorhome"))
+        assertEquals(emptyList(), mapOf("amenity" to "cafe").osmTagValues("motorhome"))
+
+        val exactAndMixedNo = mapOf("motorhome" to "yes", "Motorhome" to "no")
+        assertEquals(listOf("yes", "no"), exactAndMixedNo.osmTagValues("motorhome"))
+        assertFalse(exactAndMixedNo.matchesRequiredFacts(mapOf("motorhome" to setOf("yes"))))
+        assertFalse(TagFacts(required = mapOf("motorhome" to setOf("yes"))).admits(exactAndMixedNo))
+        assertFalse(TagFacts(refused = mapOf("motorhome" to setOf("no"))).admits(exactAndMixedNo))
+
+        val mixedCaseOnly = mapOf("Motorhome" to "yes", "MOTORHOME" to "no")
+        assertEquals(listOf("yes", "no"), mixedCaseOnly.osmTagValues(" Motorhome "))
+        assertFalse(mixedCaseOnly.matchesRequiredFacts(mapOf("motorhome" to setOf("yes"))))
+
+        val blankExactWithRefused = mapOf("fee" to "", "Fee" to "yes")
+        assertEquals(listOf("yes"), blankExactWithRefused.osmTagValues("fee"))
+        assertFalse(TagFacts(refused = mapOf("fee" to setOf("yes"))).admits(blankExactWithRefused))
+    }
+
+    @Test
+    fun blankRuleValuesAreDroppedWhenNormalizingOnlineAndOfflineRules() =
+        runTest {
+            val asked = mutableListOf<Pair<List<OsmTag>, Map<String, Set<String>>>>()
+            val fakeSearch =
+                object : OfflinePlaceSearch {
+                    override suspend fun search(
+                        query: String,
+                        area: SearchArea,
+                    ): List<OfflinePlace> = emptyList()
+
+                    override suspend fun searchCategory(
+                        tags: List<OsmTag>,
+                        area: SearchArea,
+                        requiredFacts: Map<String, Set<String>>,
+                    ): List<OfflinePlace> {
+                        asked += tags to requiredFacts
+                        return emptyList()
+                    }
+                }
+            val berlin = SearchArea(GeoPoint(52.5200, 13.4050), zoom = 14.0, halfDiagonalMeters = 1_500.0)
+
+            val blanksWithValues =
+                SearchCategory(
+                    tags = listOf(OsmTag("amenity", "parking")),
+                    kind = PlaceKind.Parking,
+                    requiredFacts = mapOf(" Access " to setOf(" YES ", " ")),
+                    tagFacts =
+                        mapOf(
+                            OsmTag("amenity", "parking") to
+                                TagFacts(
+                                    required = mapOf(" Motorhome " to setOf(" Yes ", " ")),
+                                    refused = mapOf(" Fee " to setOf(" YES ", " "), " Lit " to setOf(" ")),
+                                ),
+                        ),
+                )
+            fakeSearch.searchCategoryByRules(blanksWithValues, berlin)
+            assertEquals(
+                listOf(
+                    listOf(OsmTag("amenity", "parking")) to
+                        mapOf("access" to setOf("yes"), "motorhome" to setOf("yes")),
+                ),
+                asked,
+            )
+            assertTrue(blanksWithValues.admits("amenity", "parking", mapOf("motorhome" to "yes")))
+            assertFalse(blanksWithValues.admits("amenity", "parking", mapOf("motorhome" to "")))
+            assertFalse(blanksWithValues.admits("amenity", "parking", mapOf("motorhome" to "yes", "fee" to "yes")))
+
+            val onlyBlankRequired =
+                SearchCategory(
+                    tags = listOf(OsmTag("amenity", "fuel")),
+                    kind = PlaceKind.Fuel,
+                    requiredFacts = mapOf(" Fuel:LPG " to setOf(" ")),
+                )
+            asked.clear()
+            assertEquals(emptyList(), fakeSearch.searchCategoryByRules(onlyBlankRequired, berlin))
+            assertEquals(emptyList(), asked)
+
+            val onlyBlankTagRequired =
+                SearchCategory(
+                    tags = listOf(OsmTag("tourism", "caravan_site"), OsmTag("amenity", "parking")),
+                    kind = PlaceKind.CaravanSite,
+                    tagFacts =
+                        mapOf(
+                            OsmTag("amenity", "parking") to TagFacts(required = mapOf("motorhome" to setOf(" "))),
+                        ),
+                )
+            asked.clear()
+            fakeSearch.searchCategoryByRules(onlyBlankTagRequired, berlin)
+            assertEquals(
+                listOf(listOf(OsmTag("tourism", "caravan_site")) to emptyMap()),
+                asked,
+            )
         }
 }

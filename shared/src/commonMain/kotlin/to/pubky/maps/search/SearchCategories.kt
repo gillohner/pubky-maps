@@ -5,6 +5,7 @@ import to.pubky.maps.config.reaches
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.offline.WordSearch
+import to.pubky.maps.place.normalizedOsmKey
 import to.pubky.maps.place.osmTagValues
 
 /** One OpenStreetMap tag, as `key=value` (`amenity=cafe`). */
@@ -12,9 +13,9 @@ data class OsmTag(
     val key: String,
     val value: String,
 ) {
-    internal fun normalized(): OsmTag = OsmTag(key.trim().lowercase(), value.trim().lowercase())
+    internal fun normalized(): OsmTag = OsmTag(key.normalizedOsmKey(), value.trim().lowercase())
 
-    internal fun normalizedPair(): Pair<String, String> = key.trim().lowercase() to value.trim().lowercase()
+    internal fun normalizedPair(): Pair<String, String> = key.normalizedOsmKey() to value.trim().lowercase()
 }
 
 /**
@@ -33,18 +34,66 @@ data class SearchCategory(
      */
     val tagFacts: Map<OsmTag, TagFacts> = emptyMap(),
 ) {
-    private val normalizedTagFacts: Map<OsmTag, TagFacts> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        tagFacts.entries.associate { (tag, rules) -> tag.normalized() to rules }
+    private val normalizedTagFacts: Map<OsmTag, List<TagFacts>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (tagFacts.isEmpty()) {
+            emptyMap()
+        } else {
+            val grouped = LinkedHashMap<OsmTag, MutableList<TagFacts>>(tagFacts.size)
+            for ((tag, rules) in tagFacts) {
+                grouped.getOrPut(tag.normalized()) { ArrayList(1) }.add(rules)
+            }
+            grouped
+        }
     }
 
-    internal fun ruleFor(tag: OsmTag): TagFacts? = if (tagFacts.isEmpty()) null else normalizedTagFacts[tag.normalized()]
+    internal val normalizedRequiredFacts: Map<String, Set<String>>? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        normalizeRequiredFacts(requiredFacts)
+    }
 
-    internal fun allRuleTags(): List<OsmTag> = if (tagFacts.isEmpty()) tags else tags + tagFacts.keys
+    internal fun admitsRequiredFacts(facts: Map<String, String>): Boolean {
+        val req = normalizedRequiredFacts ?: return false
+        return req.isEmpty() || facts.matchesNormalizedRequiredFacts(req)
+    }
+
+    internal fun rulesFor(tag: OsmTag): List<TagFacts> =
+        if (tagFacts.isEmpty()) emptyList() else normalizedTagFacts[tag.normalized()].orEmpty()
+
+    internal fun mergedRequiredFor(tag: OsmTag): Map<String, Set<String>>? {
+        var merged: Map<String, Set<String>>? = normalizedRequiredFacts ?: return null
+        for (rule in rulesFor(tag)) {
+            val req = rule.normalizedRequired ?: return null
+            if (req.isEmpty()) continue
+            merged = mergeRequiredFacts(merged!!, req) ?: return null
+        }
+        return merged
+    }
+
+    internal val normalizedRuleTags: List<OsmTag> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (tagFacts.isEmpty()) {
+            tags.map { it.normalized() }.distinct()
+        } else {
+            buildList(tags.size + tagFacts.size) {
+                val seen = HashSet<OsmTag>(tags.size + tagFacts.size)
+                for (tag in tags) {
+                    val norm = tag.normalized()
+                    if (seen.add(norm)) add(norm)
+                }
+                for (tag in tagFacts.keys) {
+                    val norm = tag.normalized()
+                    if (seen.add(norm)) add(norm)
+                }
+            }
+        }
+    }
+
+    internal val normalizedRulePairs: Set<Pair<String, String>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        normalizedRuleTags.mapTo(HashSet(normalizedRuleTags.size)) { it.key to it.value }
+    }
 
     /**
      * Whether a place tagged [key]=[value] (splitting `;`-delimited OSM tag values) with [facts]
      * belongs to the category by [tagFacts]: a tag without a rule (or a place of no tag of the
-     * category) always does, and every listed tag value's rule must admit [facts].
+     * category) always does, and every listed tag value's rules must admit [facts].
      */
     fun admits(
         key: String?,
@@ -54,7 +103,7 @@ data class SearchCategory(
         if (tagFacts.isEmpty() || key == null || value == null) return true
         val normalizedKey = key.trim().lowercase()
         return value.osmTagValues().all { token ->
-            normalizedTagFacts[OsmTag(normalizedKey, token)]?.admits(facts) ?: true
+            normalizedTagFacts[OsmTag(normalizedKey, token)]?.all { it.admits(facts) } ?: true
         }
     }
 
@@ -113,15 +162,16 @@ internal suspend fun OfflinePlaceSearch.searchCategoryByRules(
             null
         }
 
-    val ruled = category.tags.filter { category.ruleFor(it)?.required?.isNotEmpty() == true }
-    if (ruled.isEmpty()) return safeAsk(category.tags, category.requiredFacts)
-    val plainTags = category.tags - ruled.toSet()
+    val normalizedTags = category.tags.map { it.normalized() }.distinct()
+    val baseRequired = category.normalizedRequiredFacts ?: return emptyList()
+    val ruled = normalizedTags.filter { category.rulesFor(it).any { rule -> rule.required.isNotEmpty() } }
+    if (ruled.isEmpty()) return safeAsk(normalizedTags, baseRequired)
+    val plainTags = normalizedTags - ruled.toSet()
     val asks =
         buildList {
-            if (plainTags.isNotEmpty()) add(plainTags to category.requiredFacts)
+            if (plainTags.isNotEmpty()) add(plainTags to baseRequired)
             for (tag in ruled) {
-                val extraRequired = category.ruleFor(tag)?.required ?: continue
-                val merged = mergeRequiredFacts(category.requiredFacts, extraRequired)
+                val merged = category.mergedRequiredFor(tag)
                 if (merged != null) add(listOf(tag) to merged)
             }
         }
@@ -151,26 +201,60 @@ internal suspend fun OfflinePlaceSearch.searchCategoryByRules(
     return inside.take(WordSearch.RESULTS) + outside.take(WordSearch.RESULTS)
 }
 
-private fun normalizeFactValues(values: Set<String>): Set<String> = values.mapTo(LinkedHashSet()) { it.trim().lowercase() }
+internal fun normalizeFactValues(values: Set<String>): Set<String> {
+    if (values.isEmpty()) return emptySet()
+    val out = LinkedHashSet<String>(values.size)
+    for (raw in values) {
+        val normalized = raw.trim().lowercase()
+        if (normalized.isNotEmpty()) out.add(normalized)
+    }
+    return out
+}
+
+internal fun normalizeRequiredFacts(required: Map<String, Set<String>>): Map<String, Set<String>>? =
+    if (required.isEmpty()) emptyMap() else mergeRequiredFacts(required, emptyMap())
+
+private fun normalizeRefusedFacts(refused: Map<String, Set<String>>): Map<String, Set<String>> {
+    if (refused.isEmpty()) return emptyMap()
+    val out = LinkedHashMap<String, MutableSet<String>>(refused.size)
+    for ((rawKey, rawValues) in refused) {
+        val values = normalizeFactValues(rawValues)
+        if (values.isEmpty()) continue
+        out.getOrPut(rawKey.normalizedOsmKey()) { LinkedHashSet() }.addAll(values)
+    }
+    return out
+}
 
 private fun mergeRequiredFacts(
     base: Map<String, Set<String>>,
     extra: Map<String, Set<String>>,
 ): Map<String, Set<String>>? {
     val out = LinkedHashMap<String, Set<String>>(base.size + extra.size)
-    for ((key, values) in base) {
-        out[key] = normalizeFactValues(values)
-    }
-    for ((key, rawExtraValues) in extra) {
-        val extraValues = normalizeFactValues(rawExtraValues)
-        val baseValues = out[key]
+
+    fun addConstraint(
+        rawKey: String,
+        rawValues: Set<String>,
+    ): Boolean {
+        val key = rawKey.normalizedOsmKey()
+        val values = normalizeFactValues(rawValues)
+        // A non-empty value set containing only blanks can never match any non-empty OSM value.
+        if (rawValues.isNotEmpty() && values.isEmpty()) return false
+        val prev = out[key]
         out[key] =
             when {
-                baseValues == null -> extraValues
-                baseValues.isEmpty() -> extraValues
-                extraValues.isEmpty() -> baseValues
-                else -> (baseValues intersect extraValues).also { if (it.isEmpty()) return null }
+                prev == null -> values
+                prev.isEmpty() -> values
+                values.isEmpty() -> prev
+                else -> (prev intersect values).also { if (it.isEmpty()) return false }
             }
+        return true
+    }
+
+    for ((key, values) in base) {
+        if (!addConstraint(key, values)) return null
+    }
+    for ((key, values) in extra) {
+        if (!addConstraint(key, values)) return null
     }
     return out
 }
@@ -186,13 +270,22 @@ data class TagFacts(
     val required: Map<String, Set<String>> = emptyMap(),
     val refused: Map<String, Set<String>> = emptyMap(),
 ) {
-    fun admits(facts: Map<String, String>): Boolean =
-        facts.matchesRequiredFacts(required) &&
-            refused.none { (key, values) ->
+    internal val normalizedRequired: Map<String, Set<String>>? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        normalizeRequiredFacts(required)
+    }
+
+    internal val normalizedRefused: Map<String, Set<String>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        normalizeRefusedFacts(refused)
+    }
+
+    fun admits(facts: Map<String, String>): Boolean {
+        val req = normalizedRequired ?: return false
+        return facts.matchesNormalizedRequiredFacts(req) &&
+            normalizedRefused.none { (key, values) ->
                 val factValues = facts.osmTagValues(key)
-                factValues.isNotEmpty() &&
-                    values.any { it.trim().lowercase() in factValues }
+                factValues.isNotEmpty() && values.any { it in factValues }
             }
+    }
 
     /** The keys the rule reads, which a source must fetch to apply it. */
     val keys: Set<String> get() = required.keys + refused.keys
