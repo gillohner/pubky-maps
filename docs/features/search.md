@@ -324,8 +324,10 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   lists a car park only when its kept details carry that tag). List rows and search pins draw
   each place's own kind icon (motorhome site, campsite or parking, also when `tourism` or
   `amenity` is a `;` list such as `caravan_site;camp_site`, where category labels take the first
-  tag, **No campsites** excludes any site carrying `camp_site`, and the Motorhomes map layer
-  prioritizes caravan sites over campsites), show price or `"Free"` and
+  tag, **No campsites** excludes any site carrying `camp_site`, client-side category matching, tag
+  admission rules (including Pinakes admission and `;`-delimited fact values) and Overpass CSV
+  parsing evaluate every value in the list while Overpass, offline and map-tile tag queries ask for
+  exact single tag values, and the Motorhomes map layer prioritizes caravan sites over campsites), show price or `"Free"` and
   small power, water and dump icons on the first line where known (short prices inline, long tariffs
   shown as `"Paid"` while the full text stays on the place page), and hide overnight/camping
   sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**, or

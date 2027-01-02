@@ -1128,4 +1128,41 @@ class OverpassCategoryTest {
         assertEquals(setOf("Aire du Lac", "Camping Plage", "Parking du Port"), parsed.map { it.name }.toSet())
         assertEquals("yes", parsed.single { it.name == "Parking du Port" }.facts["motorhome"])
     }
+
+    @Test
+    fun parseOverpassCategorySplitsSemicolonTagCellsAndPreservesFullTagValue() {
+        val annecy = GeoPoint(45.899, 6.129)
+        val overnight = OVERNIGHT_CATEGORY
+        val extras = extraDetailKeysFor(overnight)
+
+        fun row(
+            id: Long,
+            name: String,
+            tourism: String,
+            amenity: String,
+            facts: Map<String, String>,
+        ): String =
+            "node\t$id\t45.9\t6.13\t$name\t\t\t\t\t\t\t\t$tourism\t$amenity\t" +
+                extras.joinToString("\t") { facts[it].orEmpty() }
+        val empty = "\t".repeat(extras.size + 1)
+        val csv =
+            listOf(
+                "probe\t0\t0\t0\t42\t\t\t\t\t\t\t\t$empty",
+                row(1, "Mixte Refused Camp", "camp_site;caravan_site", "", mapOf("caravans" to "no")),
+                row(2, "Mixte Open Aire", "caravan_site;camp_site", "", mapOf("fee" to "no")),
+                row(3, "Parking Dump Only", "", "parking;sanitary_dump_station", emptyMap()),
+                row(4, "Parking Dump Vans", "", "parking;sanitary_dump_station", mapOf("motorhome" to "yes")),
+                "end\t0\t0\t0\t\t\t\t\t\t\t\t\t$empty",
+            ).joinToString("\n")
+        val parsed = assertNotNull(parseOverpassCategory(csv, overnight, annecy)).places
+        assertEquals(setOf("Mixte Open Aire", "Parking Dump Vans"), parsed.map { it.name }.toSet())
+
+        val mixte = parsed.single { it.name == "Mixte Open Aire" }
+        assertEquals("caravan_site;camp_site", mixte.value)
+        assertEquals("caravan_site;camp_site", mixte.facts["tourism"])
+        assertEquals("Caravan site", mixte.category)
+        val dump = parsed.single { it.name == "Parking Dump Vans" }
+        assertEquals("parking;sanitary_dump_station", dump.value)
+        assertEquals("parking;sanitary_dump_station", dump.facts["amenity"])
+    }
 }

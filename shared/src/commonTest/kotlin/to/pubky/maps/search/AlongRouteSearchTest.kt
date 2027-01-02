@@ -535,7 +535,7 @@ class AlongRouteSearchTest {
                         47.3736,
                         "amenity",
                         "parking;sanitary_dump_station",
-                        mapOf("amenity" to "parking;sanitary_dump_station", "maxheight" to "2.0"),
+                        mapOf("amenity" to "parking;sanitary_dump_station", "motorhome" to "yes", "maxheight" to "2.0"),
                     ),
                     place(23, "Seestrasse", 47.3741, "highway", "secondary", mapOf("motorhome" to "yes", "maxheight" to "2.0")),
                     place(24, "Stellplatz Limmat", 47.3746, "tourism", "caravan_site", mapOf("tourism" to "caravan_site")),
@@ -2640,6 +2640,118 @@ class AlongRouteSearchTest {
             advanceUntilIdle()
             assertEquals(
                 listOf("River Stellplatz Süd"),
+                controller.state.value.results
+                    .map { it.result.place.title },
+            )
+        }
+
+    @Test
+    fun overnightAlongRouteEnforcesSemicolonTagRulesOnPinakesCardsAndExcludesUnderNoCampsites() =
+        runTest {
+            val refusedOsm = OsmId(OsmType.Way, 6761)
+            val admittedOsm = OsmId(OsmType.Way, 6762)
+            val refusedCard =
+                PinakesPlace(
+                    uri = "https://pubky.example/p/route-mix-refused",
+                    name = "Refused Mixed Camp",
+                    point = GeoPoint(47.3745, 8.5408),
+                    type = "RVPark",
+                    osm = refusedOsm,
+                    collections = 1,
+                    rank = 0,
+                    typePath = listOf("Thing", "Place", "LodgingBusiness", "RVPark"),
+                )
+            val admittedCard =
+                PinakesPlace(
+                    uri = "https://pubky.example/p/route-mix-ok",
+                    name = "Open Mixed Camp",
+                    point = GeoPoint(47.3755, 8.5412),
+                    type = "RVPark",
+                    osm = admittedOsm,
+                    collections = 1,
+                    rank = 1,
+                    typePath = listOf("Thing", "Place", "LodgingBusiness", "RVPark"),
+                )
+            val refusedParkingDump =
+                OfflinePlace(
+                    name = "Day Parking Dump",
+                    osm = OsmId(OsmType.Way, 6764),
+                    key = "amenity",
+                    value = "parking;sanitary_dump_station",
+                    category = "Parking",
+                    point = GeoPoint(47.3760, 8.5413),
+                    facts = mapOf("amenity" to "parking;sanitary_dump_station"),
+                )
+            val caravanOnly =
+                OfflinePlace(
+                    name = "Pure Caravan Route",
+                    osm = OsmId(OsmType.Way, 6763),
+                    key = "tourism",
+                    value = "caravan_site",
+                    category = "Caravan site",
+                    point = GeoPoint(47.3765, 8.5415),
+                    facts = mapOf("tourism" to "caravan_site"),
+                )
+            val keptByOsm =
+                mapOf(
+                    refusedOsm to mapOf("tourism" to "caravan_site;camp_site", "caravans" to "no"),
+                    admittedOsm to mapOf("tourism" to "caravan_site;camp_site", "fee" to "no"),
+                )
+            val keptHours =
+                object : KeptOpeningHours {
+                    override suspend fun hoursOf(elements: Collection<OsmId>): Map<OsmId, String> = emptyMap()
+
+                    override suspend fun factsOf(elements: Collection<OsmId>): Map<OsmId, Map<String, String>> =
+                        elements.mapNotNull { id -> keptByOsm[id]?.let { id to it } }.toMap()
+                }
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(listOf(refusedCard, admittedCard)), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(listOf(caravanOnly, refusedParkingDump), "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            hours = keptHours,
+                            io = StandardTestDispatcher(testScheduler),
+                        ),
+                    detourSeconds = { points -> List(points.size) { 60.0 } },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, directions)
+            advanceUntilIdle()
+            assertEquals(
+                setOf("Open Mixed Camp", "Pure Caravan Route"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+
+            controller.toggleOvernightFilter(OvernightFilter.NoCampsites)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("Pure Caravan Route"),
                 controller.state.value.results
                     .map { it.result.place.title },
             )

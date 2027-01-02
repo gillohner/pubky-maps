@@ -396,12 +396,7 @@ object SearchRanking {
                 filters.tags.isEmpty() &&
                 filters.type != SearchTypeFilter.Events &&
                 !isEventSearch(query)
-        val categoryTagPairs =
-            category
-                ?.tags
-                ?.map { it.key to it.value }
-                ?.toSet()
-                .orEmpty()
+        val categoryTagPairs = category?.normalizedTagPairs().orEmpty()
         val combinedOffline = if (overpass.isEmpty()) offline else overpass + offline
         val mergedFactsByOsm = mergeFactsByOsm(keptFacts, combinedOffline)
         val filterByLength =
@@ -493,8 +488,8 @@ object SearchRanking {
                     val photonCategoryOsm =
                         catPhoton
                             .filter { p ->
-                                p.osm != null && p.osmKey != null && p.osmValue != null &&
-                                    (p.osmKey to p.osmValue) in categoryTagPairs &&
+                                p.osm != null &&
+                                    matchesCategoryTag(p.osmKey, p.osmValue, categoryTagPairs) &&
                                     (requiredFacts.isEmpty() || mergedFactsByOsm[p.osm]?.matchesRequiredFacts(requiredFacts) == true)
                             }.mapNotNull { it.osm }
                             .toSet()
@@ -504,8 +499,7 @@ object SearchRanking {
                         } else {
                             catPhoton
                                 .filter { p ->
-                                    p.osm == null && p.osmKey != null && p.osmValue != null &&
-                                        (p.osmKey to p.osmValue) in categoryTagPairs
+                                    p.osm == null && matchesCategoryTag(p.osmKey, p.osmValue, categoryTagPairs)
                                 }.map { it.point }
                                 .toSet()
                         }
@@ -513,7 +507,7 @@ object SearchRanking {
                         catOffline
                             .filter {
                                 it.overtureId == null &&
-                                    (it.key to it.value) in categoryTagPairs &&
+                                    matchesCategoryTag(it.key, it.value, categoryTagPairs) &&
                                     (
                                         requiredFacts.isEmpty() ||
                                             (keptFacts[it.osm].orEmpty() + it.facts).matchesRequiredFacts(
@@ -525,7 +519,9 @@ object SearchRanking {
                     val offlineCategoryPoints =
                         catOffline
                             .filter {
-                                it.overtureId == null && it.osm == null && (it.key to it.value) in categoryTagPairs &&
+                                it.overtureId == null &&
+                                    it.osm == null &&
+                                    matchesCategoryTag(it.key, it.value, categoryTagPairs) &&
                                     (requiredFacts.isEmpty() || it.facts.matchesRequiredFacts(requiredFacts))
                             }.map { it.point }
                             .toSet()
@@ -2057,7 +2053,7 @@ internal fun List<PinakesPlace>.pinakesAdmittedBy(
     keptFacts: Map<OsmId, Map<String, String>>,
 ): List<PinakesPlace> {
     if (category.tagFacts.isEmpty() && category.requiredFacts.isEmpty()) return this
-    val tagPairs = category.tags.map { it.key to it.value }.toSet()
+    val tagPairs = category.normalizedTagPairs()
     return filter { card ->
         val facts = card.osm?.let(keptFacts::get).orEmpty()
         val osmTag = pinakesOsmTag(card, facts, category)
@@ -2065,9 +2061,24 @@ internal fun List<PinakesPlace>.pinakesAdmittedBy(
         if (category.requiredFacts.isEmpty()) {
             true
         } else {
-            osmTag != null && (osmTag.first to osmTag.second) in tagPairs && facts.matchesRequiredFacts(category.requiredFacts)
+            osmTag != null &&
+                matchesCategoryTag(osmTag.first, osmTag.second, tagPairs) &&
+                facts.matchesRequiredFacts(category.requiredFacts)
         }
     }
+}
+
+private fun SearchCategory.normalizedTagPairs(): Set<Pair<String, String>> =
+    tags.mapTo(HashSet(tags.size)) { it.key.trim().lowercase() to it.value.trim().lowercase() }
+
+private fun matchesCategoryTag(
+    key: String?,
+    value: String?,
+    categoryTagPairs: Set<Pair<String, String>>,
+): Boolean {
+    if (key == null || value == null || categoryTagPairs.isEmpty()) return false
+    val normalizedKey = key.trim().lowercase()
+    return value.osmTagValues().any { (normalizedKey to it) in categoryTagPairs }
 }
 
 private fun pinakesOsmTag(
@@ -2076,13 +2087,15 @@ private fun pinakesOsmTag(
     category: SearchCategory,
 ): Pair<String, String>? {
     for (tag in category.tags) {
-        if (facts[tag.key]?.trim()?.lowercase() == tag.value.lowercase()) {
-            return tag.key to tag.value
+        val raw = facts[tag.key]?.trim()?.lowercase()?.ifEmpty { null } ?: continue
+        if (tag.value.trim().lowercase() in raw.osmTagValues()) {
+            return tag.key.trim().lowercase() to raw
         }
     }
     for (tag in category.tagFacts.keys) {
-        if (facts[tag.key]?.trim()?.lowercase() == tag.value.lowercase()) {
-            return tag.key to tag.value
+        val raw = facts[tag.key]?.trim()?.lowercase()?.ifEmpty { null } ?: continue
+        if (tag.value.trim().lowercase() in raw.osmTagValues()) {
+            return tag.key.trim().lowercase() to raw
         }
     }
     val path = card.typePath.ifEmpty { listOfNotNull(card.type) }
@@ -2096,8 +2109,12 @@ private fun pinakesOsmTag(
         }
     if (schemaTag != null &&
         (
-            category.tags.any { it.key == schemaTag.first && it.value == schemaTag.second } ||
-                category.tagFacts.keys.any { it.key == schemaTag.first && it.value == schemaTag.second }
+            category.tags.any {
+                it.key.trim().lowercase() == schemaTag.first && it.value.trim().lowercase() == schemaTag.second
+            } ||
+                category.tagFacts.keys.any {
+                    it.key.trim().lowercase() == schemaTag.first && it.value.trim().lowercase() == schemaTag.second
+                }
         )
     ) {
         return schemaTag
@@ -2139,6 +2156,8 @@ internal fun List<PhotonPlace>.photonAdmittedBy(
 
 internal fun Map<String, String>.matchesRequiredFacts(requiredFacts: Map<String, Set<String>>): Boolean =
     requiredFacts.all { (key, allowed) ->
-        val value = this[key]?.trim()?.lowercase() ?: return@all false
-        allowed.isEmpty() || allowed.any { it.trim().lowercase() == value }
+        val raw = this[key] ?: return@all false
+        if (allowed.isEmpty()) return@all true
+        val factValues = raw.osmTagValues()
+        allowed.any { it.trim().lowercase() in factValues }
     }

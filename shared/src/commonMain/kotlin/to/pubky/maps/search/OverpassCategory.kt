@@ -13,6 +13,7 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.OverpassCellAnswer
 import to.pubky.maps.place.fetchOverpassCell
+import to.pubky.maps.place.osmTagValues
 import to.pubky.maps.place.spatialExpandBox
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
@@ -495,12 +496,16 @@ internal fun parseOverpassCategoryResult(
         val city = cells[10].trim().ifEmpty { null }
         val openingHours = cells[11].trim().ifEmpty { null }
 
-        val matchedTag =
-            category.tags.firstOrNull { tag ->
+        val matchedTagCell =
+            category.tags.firstNotNullOfOrNull { tag ->
                 val idx = tagKeys.indexOf(tag.key)
-                idx >= 0 && cells[BASE_COLS + idx].trim() == tag.value
-            } ?: category.tags.first()
-        val categoryLabel = categoryOf(matchedTag.key, matchedTag.value, photonType = null)
+                if (idx < 0) return@firstNotNullOfOrNull null
+                val raw = cells[BASE_COLS + idx].trim()
+                if (tag.value.trim().lowercase() in raw.osmTagValues()) tag to raw else null
+            }
+        val matchedTag = matchedTagCell?.first ?: category.tags.first()
+        val matchedValue = matchedTagCell?.second?.ifEmpty { null } ?: matchedTag.value
+        val categoryLabel = categoryOf(matchedTag.key, matchedValue, photonType = null)
         val title =
             rawName
                 .ifEmpty { brand }
@@ -522,7 +527,7 @@ internal fun parseOverpassCategoryResult(
                 emptyMap()
             } else {
                 buildMap {
-                    if (matchedTag.key == "amenity" || matchedTag.key == "tourism") put(matchedTag.key, matchedTag.value)
+                    if (matchedTag.key == "amenity" || matchedTag.key == "tourism") put(matchedTag.key, matchedValue)
                     if (operator.isNotEmpty()) put("operator", operator)
                     if (openingHours != null) put("opening_hours", openingHours)
                     extraKeys.forEachIndexed { index, key ->
@@ -531,7 +536,7 @@ internal fun parseOverpassCategoryResult(
                 }
             }
         if (category.requiredFacts.isNotEmpty() && !facts.matchesRequiredFacts(category.requiredFacts)) continue
-        if (!category.admits(matchedTag.key, matchedTag.value, facts)) continue
+        if (!category.admits(matchedTag.key, matchedValue, facts)) continue
 
         pendingSeen.add(osm)
         val hasCharger = category.tags.any { it.key == "amenity" && it.value == "charging_station" }
@@ -540,7 +545,7 @@ internal fun parseOverpassCategoryResult(
                 name = title,
                 osm = osm,
                 key = matchedTag.key,
-                value = matchedTag.value,
+                value = matchedValue,
                 category = categoryLabel,
                 point = point,
                 address = address,

@@ -1422,6 +1422,202 @@ class SearchRankingTest {
         assertEquals(1, taggedChargerAndLength.hiddenTooShortCount)
         assertTrue(shortSite.osm in taggedChargerAndLength.hiddenTooShortOsmIds)
     }
+
+    @Test
+    fun pinakesAdmissionSplitsSemicolonTagsAndFactLists() {
+        val berlinCentre = GeoPoint(52.5200, 13.4050)
+        val berlinView = GeoBox(13.390, 52.510, 13.420, 52.530)
+        val berlinArea = SearchArea(berlinCentre, zoom = 14.0, halfDiagonalMeters = 1_500.0, view = berlinView)
+
+        val refusedMixOsm = OsmId(OsmType.Way, 9801)
+        val admittedMixOsm = OsmId(OsmType.Way, 9802)
+        val refusedParkingOsm = OsmId(OsmType.Way, 9803)
+        val admittedParkingOsm = OsmId(OsmType.Way, 9804)
+        val overnightPinakes =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = berlinArea,
+                photon = emptyList(),
+                pinakes =
+                    listOf(
+                        PinakesPlace(
+                            uri = "https://pubky.example/p/rv-camp-refused",
+                            name = "Wohnmobil & Tents Only",
+                            point = GeoPoint(52.521, 13.406),
+                            type = "RVPark",
+                            osm = refusedMixOsm,
+                            collections = 2,
+                            rank = 0,
+                            typePath = listOf("Thing", "Place", "LodgingBusiness", "RVPark"),
+                        ),
+                        PinakesPlace(
+                            uri = "https://pubky.example/p/rv-camp-ok",
+                            name = "Spree RV & Camp",
+                            point = GeoPoint(52.522, 13.407),
+                            type = "RVPark",
+                            osm = admittedMixOsm,
+                            collections = 2,
+                            rank = 1,
+                            typePath = listOf("Thing", "Place", "LodgingBusiness", "RVPark"),
+                        ),
+                        PinakesPlace(
+                            uri = "https://pubky.example/p/park-dump-no-mh",
+                            name = "Day Park & Dump",
+                            point = GeoPoint(52.523, 13.408),
+                            type = "ParkingFacility",
+                            osm = refusedParkingOsm,
+                            collections = 1,
+                            rank = 2,
+                            typePath = listOf("Thing", "Place", "CivicStructure", "ParkingFacility"),
+                        ),
+                        PinakesPlace(
+                            uri = "https://pubky.example/p/park-dump-ok",
+                            name = "Nairobi Camper Park & Dump",
+                            point = GeoPoint(52.524, 13.409),
+                            type = "ParkingFacility",
+                            osm = admittedParkingOsm,
+                            collections = 1,
+                            rank = 3,
+                            typePath = listOf("Thing", "Place", "CivicStructure", "ParkingFacility"),
+                        ),
+                    ),
+                category = OVERNIGHT_CATEGORY,
+                keptFacts =
+                    mapOf(
+                        refusedMixOsm to mapOf("tourism" to "caravan_site;camp_site", "caravans" to "no"),
+                        admittedMixOsm to mapOf("tourism" to "caravan_site;camp_site", "fee" to "no"),
+                        refusedParkingOsm to mapOf("amenity" to "parking;sanitary_dump_station"),
+                        admittedParkingOsm to
+                            mapOf("amenity" to "parking;sanitary_dump_station", "motorhome" to "yes;designated"),
+                    ),
+            )
+        assertEquals(
+            setOf("Spree RV & Camp", "Nairobi Camper Park & Dump"),
+            overnightPinakes.results.map { it.place.title }.toSet(),
+        )
+
+        val lpgMixOsm = OsmId(OsmType.Node, 9805)
+        val nonLpgMixOsm = OsmId(OsmType.Node, 9806)
+        val lpgCategory = assertNotNull(searchCategoryOf("LPG"))
+        val lpgRanked =
+            SearchRanking.rankWithMeta(
+                query = "LPG",
+                area = berlinArea,
+                photon =
+                    listOf(
+                        photonPlace(9806, "Tokyo Autowaschanlage", 52.521, 13.406, 0, key = "amenity", value = "fuel;car_wash"),
+                    ),
+                pinakes =
+                    listOf(
+                        PinakesPlace(
+                            uri = "https://pubky.example/p/lpg-mix",
+                            name = "ENEOS LPG & Wash",
+                            point = GeoPoint(52.522, 13.407),
+                            type = "LocalBusiness",
+                            osm = lpgMixOsm,
+                            collections = 1,
+                            rank = 0,
+                            typePath = listOf("Thing", "Place", "LocalBusiness"),
+                        ),
+                    ),
+                category = lpgCategory,
+                keptFacts =
+                    mapOf(
+                        lpgMixOsm to mapOf("amenity" to "fuel;car_wash", "fuel:lpg" to "yes;only"),
+                        nonLpgMixOsm to mapOf("amenity" to "fuel;car_wash"),
+                    ),
+            )
+        assertEquals(listOf("ENEOS LPG & Wash"), lpgRanked.results.map { it.place.title })
+    }
+
+    @Test
+    fun categoryTagPairsMatchSemicolonTagsAcrossPhotonAndOffline() {
+        val berlinCentre = GeoPoint(52.5200, 13.4050)
+        val berlinView = GeoBox(13.390, 52.510, 13.420, 52.530)
+        val berlinArea = SearchArea(berlinCentre, zoom = 14.0, halfDiagonalMeters = 1_500.0, view = berlinView)
+
+        // Category places ~5 km away (outside view and 3 km NEARBY_CATEGORY_METERS, inside 15 km category radius)
+        // must still be recognized as category matches when their OSM value is semicolon-delimited.
+        val cafeCategory = assertNotNull(searchCategoryOf("cafe"))
+        val cafeNearby =
+            SearchRanking.rankWithMeta(
+                query = "cafe",
+                area = berlinArea,
+                photon =
+                    listOf(
+                        photonPlace(9810, "Cafe Mitte", 52.5205, 13.4055, rank = 0, key = "amenity", value = "cafe"),
+                        photonPlace(9811, "Backstube Morgenrot", 52.520, 13.480, rank = 1, key = "amenity", value = "cafe;bakery"),
+                        PhotonPlace(
+                            osm = null,
+                            name = "Unnamed Espresso Corner",
+                            point = GeoPoint(52.521, 13.481),
+                            osmKey = "amenity",
+                            osmValue = "bar;cafe",
+                            type = "cafe",
+                            street = null,
+                            houseNumber = null,
+                            postcode = null,
+                            city = null,
+                            state = null,
+                            country = null,
+                            rank = 2,
+                        ),
+                    ),
+                pinakes = emptyList(),
+                offline =
+                    listOf(
+                        OfflinePlace(
+                            name = "Kaffeerösterei Ost",
+                            osm = OsmId(OsmType.Node, 9812),
+                            key = "amenity",
+                            value = "cafe;roastery",
+                            category = "Café",
+                            point = GeoPoint(52.522, 13.482),
+                        ),
+                        OfflinePlace(
+                            name = "Street Coffee Point",
+                            osm = null,
+                            key = "amenity",
+                            value = "kiosk;cafe",
+                            category = "Café",
+                            point = GeoPoint(52.523, 13.483),
+                        ),
+                    ),
+                category = cafeCategory,
+            )
+        assertEquals(
+            setOf("Cafe Mitte", "Backstube Morgenrot", "Unnamed Espresso Corner", "Kaffeerösterei Ost", "Street Coffee Point"),
+            cafeNearby.results.map { it.place.title }.toSet(),
+        )
+
+        val campsiteCategory = assertNotNull(searchCategoryOf("campsite"))
+        val campsiteNearby =
+            SearchRanking.rankWithMeta(
+                query = "campsite",
+                area = berlinArea,
+                photon =
+                    listOf(
+                        photonPlace(9820, "Stadtcamping", 52.5205, 13.4055, rank = 0, key = "tourism", value = "camp_site"),
+                    ),
+                pinakes = emptyList(),
+                offline =
+                    listOf(
+                        OfflinePlace(
+                            name = "Nairobi Caravan & Camp",
+                            osm = OsmId(OsmType.Way, 9821),
+                            key = "tourism",
+                            value = "caravan_site;camp_site",
+                            category = "Caravan site",
+                            point = GeoPoint(52.521, 13.480),
+                        ),
+                    ),
+                category = campsiteCategory,
+            )
+        assertEquals(
+            setOf("Stadtcamping", "Nairobi Caravan & Camp"),
+            campsiteNearby.results.map { it.place.title }.toSet(),
+        )
+    }
 }
 
 internal fun photonPlace(
