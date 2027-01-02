@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The map's load failures in an emulator test's log that an offline area must not have: every style that
 failed to load, and every tile that failed although the area's packs hold it (MapLibre's database,
-region_tiles). A tile outside the area has nothing to draw from without a server, so its failure is
-expected and does not count: a start draws the whole world before the map reaches the area (tile 1/0/0),
-and a slow emulator's start can still be drawing it when the test's window opens. A tile line in a form
-this script does not read counts.
+region_tiles). The test's window stays on the area, so every tile of the area it asks for is one a pack
+links. A failed tile no pack links lies outside the area, where a failure without a server is expected,
+so it does not count, also when MapLibre's cache holds a copy: the start's world view (tile 1/0/0),
+which a slow emulator can still be drawing when the window opens, or a tile an earlier view cached.
+A tile line in a form this script does not read counts.
 
 Prints how many failures count and how many were tiles outside the area, then the lines that count.
 Exit 0: none counts; 1: some count; 2: the log or the database is unreadable, or the database holds no tile

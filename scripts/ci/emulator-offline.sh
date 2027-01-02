@@ -325,10 +325,12 @@ check_alive "offline map drawn without a connection"
 # as it failed a fresh style the map already drew, which then fell back to nothing (run 45865109025;
 # the fixture's styles are expired now, kept from the cache as above). The new map always asks for
 # the area's tiles: so no style and no tile the area's packs hold may fail to load meanwhile (scripts/ci/tile_failures.py;
-# the source's TileJSON, served with max-age=0, is rightly asked again and fails). A tile outside the
-# area fails without a server and does not count: the start's world view, which a slow emulator can
-# still be drawing when the window opens. The screenshots wait 3 s, as a failed style blanks the map
-# only after its cached copy drew.
+# the source's TileJSON, served with max-age=0, is rightly asked again and fails). The window stays
+# on the area, so every area tile it asks for is one a pack links. A failed tile no pack links lies
+# outside the area and does not count, also when MapLibre's cache holds it: the start's world view,
+# which a slow emulator can still be drawing when the window opens, or a tile an earlier view cached
+# (Sydney, above). The screenshots wait 3 s, as a failed style blanks the map only after its cached
+# copy drew.
 open_at "$zurich"
 since=$(adb shell date +"'%m-%d %H:%M:%S.000'" | tr -d '\r')
 wait_for "You" 30 > /dev/null || fail "the map screen did not appear offline before the update check"
