@@ -329,11 +329,9 @@ Map data, the list of missing parts, a foraging forecast or a place's post compo
    **Outdoor essentials** (drinking water, toilets, shelters and picnic sites), and **Motorhomes**
    (caravan sites, campsites, dump stations and water points), off until you turn them on.
    **Emission zones** appears here when Settings → **My vehicle** sets **Emissions and stickers** details or an electric or hydrogen fuel (or
-   while it is switched on). Until the
-   Nature theme exists, **Foraging** (mushroom fruiting forecast) also appears here when foraging
-   is in season at the map's hemisphere (March–November in the Northern Hemisphere, September–May in
-   the Southern Hemisphere) or while it is switched on. Offline mode is in Settings → Offline maps
+   while it is switched on). Offline mode is in Settings → Offline maps
    and behind the search bar's offline icon rather than in this panel.
+4. **Themes**: **Nature**, opening the Nature theme on the map (showing `"Open"` while active, or `"Pinned"` when pinned to the normal map).
 
 | Layer | Drawn | Source (server list) |
 | --- | --- | --- |
@@ -350,7 +348,7 @@ Map data, the list of missing parts, a foraging forecast or a place's post compo
 | Outdoor essentials | Blue badges from zoom 15 ([below](#outdoor-essentials)) | The base map's own tiles: no server of its own |
 | Motorhomes | Small slate-teal, pine and brown dots from zoom 11, badges from zoom 14 ([below](#motorhomes)) | Place details and map layers: Overpass online, and your regions and areas offline |
 | Emission zones | Bundled low emission and urban-toll polygons from zoom 9 under transit, cycling, hiking and street-view overlays, coloured red (blocked), amber (check/sticker/hours/toll/unset motorhome or van weight) or green (allowed) for your vehicle, refreshing on clock ticks and app resume; tap a zone for rules, hours, official link and **My vehicle** | Bundled offline boundaries (`routing/lez.tsv.gz`: UBA, BNZFE, NDW, Atlas ZBE/DGT, London Datastore, OpenStreetMap) |
-| Foraging (in season) | Tinted 0.1° heat cells (zoom 10–13), centre badges from zoom 10, and forest leaf-type badges from zoom 14 ([below](#foraging)) | Foraging forecast: Open-Meteo, and Place details and map layers: Overpass |
+| Nature (theme / pinned) | Tinted 0.1° heat cells (zoom 10–13), centre badges from zoom 10, forest leaf-type badges from zoom 14, and ~1 km Pubky finds from zoom 12 ([below](#nature-theme-and-foraging)) | Foraging forecast: Open-Meteo, Place details and map layers: Overpass, and Places: Pinakes |
 
 - The choice is kept in the settings, and the map opens with it the next time (an older saved
   Trail conditions choice carries over to Hiking). Switching on a layer keeps the panel open and
@@ -550,9 +548,21 @@ routes, drawn above base-map roads and fills and under labels, routes and pins.
   Waymarked Trails draws and Overpass trail conditions fail for a cell in view online, the map's
   notice and the panel say "Can't reach trail conditions" with **Try again**.
 
-### Foraging
+### Nature theme and Foraging
 
-Turn on **Foraging** to see, from zoom 10, a mushroom fruiting forecast per 0.1° grid cell (about
+Open **Nature** from **Map layers → Themes** or from the search grid to enter the Nature theme
+frame:
+
+- A **Nature** bar replaces the search bar with **Close** (returns to the normal map as it was) and
+  **Pin** (keeps the foraging forecast, woodland leaf-type badges and ~1 km Pubky finds drawn on
+  the normal map after closing).
+- While the theme is open, the map shows the foraging layers over your chosen map type while other
+  places, pins and overlays step back.
+- A bottom sheet (or side panel on wide screens) holds today's **Foraging forecast** for the area
+  at the map's centre or any tapped badge, including zoom-in, offline and retry prompts alongside
+  in-season species and local picking rules.
+
+While **Nature** is open or pinned, from zoom 10 you see a mushroom fruiting forecast per 0.1° grid cell (about
 11 km north–south): tinted heat cells and a forest badge at each cell's centre coloured from olive
 (Low) and amber (Fair) to orange-red (Good) and crimson (Peak). The heat tint fades out between
 zoom 12 and 13 as one cell fills the screen, while the centre badge stays visible at street zooms.
@@ -759,7 +769,7 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `place/OverpassCells.kt`, `place/VeganPlaces.kt`, `map/VeganPins.kt`: shared Overpass cell grid and the vegan layer.
 - `place/MotorhomePlaces.kt`, `map/MotorhomePins.kt`: the Motorhomes Overpass cell layer, offline reader and badges.
 - `place/TrailConditions.kt`, `map/TrailLines.kt`: Overpass 1/64° `sac_scale` trail difficulty lines and Details.
-- `place/ForagingForecast.kt`, `place/ForagingForests.kt`, `place/ForagingFinds.kt`, `place/ForagingRules.kt`, `map/ForagingPins.kt`: Open-Meteo 0.1° foraging forecast, heat cells, Overpass 1/64° woodland leaf types, S2 0.01° Pubky foraging finds, local picking rules and sheet.
+- `place/ForagingForecast.kt`, `place/ForagingForests.kt`, `place/ForagingFinds.kt`, `place/ForagingRules.kt`, `map/ForagingPins.kt`, `map/ThemeFrame.kt`: Nature theme frame (`ThemeBar`, `natureThemeSlot`), Open-Meteo 0.1° foraging forecast, heat cells, Overpass 1/64° woodland leaf types, S2 0.01° Pubky foraging finds, local picking rules and sheet.
 
 ## Decisions
 

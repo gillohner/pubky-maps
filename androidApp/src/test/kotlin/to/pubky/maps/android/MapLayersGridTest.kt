@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
@@ -38,6 +39,7 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapDetailSection
 import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapTheme
 import to.pubky.maps.config.MapType
 import to.pubky.maps.map.MapDetailStatus
 import to.pubky.maps.map.MapLayersUi
@@ -92,7 +94,6 @@ class MapLayersGridTest {
                                 MapLayersUi(
                                     choice = MapLayerChoice(MapType.Default, MapLayerChoice.DEFAULT_DETAILS, usable = true),
                                     statuses = testStatuses,
-                                    foragingInSeason = true,
                                     hasEmissionClass = true,
                                 ),
                         )
@@ -188,10 +189,19 @@ class MapLayersGridTest {
         val rows =
             MapDetailSection.entries.flatMap { section ->
                 MapDetail.entries
-                    .filter { it.section == section }
+                    .filter { it.section == section && it.inLayersPanel }
                     .map { compose.onNode(isToggleable() and hasText(it.title)).getUnclippedBoundsInRoot() }
                     .chunked(expectedCols)
             }
+        val natureBounds = compose.onNode(inPanel and hasClickAction() and hasText(MapTheme.Nature.title)).getUnclippedBoundsInRoot()
+        assertTrue(
+            "$tag Nature top=${natureBounds.top} <= prev row bottom=${rows.last().maxOf { it.bottom.value }}",
+            natureBounds.top.value > rows.last().maxOf { it.bottom.value },
+        )
+        assertTrue(
+            "$tag Nature (${natureBounds.left}..${natureBounds.right}) outside mapType ($mapTypeLeft..$mapTypeRight)",
+            natureBounds.left.value >= mapTypeLeft - 2f && natureBounds.right.value <= mapTypeRight + 2f,
+        )
         for ((rowIndex, row) in rows.withIndex()) {
             val rowTop = row.first().top.value
             for ((colIndex, bounds) in row.withIndex()) {

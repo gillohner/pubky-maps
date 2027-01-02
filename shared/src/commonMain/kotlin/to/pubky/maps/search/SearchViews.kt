@@ -186,6 +186,8 @@ data class SearchActions(
     val onDirections: ((SearchResult) -> Unit)? = null,
     /** The search page's Events row: upcoming events around the map are searched at once. */
     val onEvents: () -> Unit = {},
+    /** The search page's Nature tile: opens the Nature theme on the map. */
+    val onNature: () -> Unit = {},
     /**
      * Action when tapping the "zoom in to see any on the map" line on a kind of place's empty
      * results ([offersZoomInForMarks]): the map zooms in to where they are drawn. Null where no map
@@ -1564,7 +1566,7 @@ private fun KindGrid(
     modifier: Modifier = Modifier,
 ) {
     val shortcuts =
-        remember(actions.onKind, actions.onOvernight, actions.onEvents, actions.onOpenSaved) {
+        remember(actions.onKind, actions.onOvernight, actions.onEvents, actions.onOpenSaved, actions.onNature) {
             buildList {
                 for (kind in SEARCH_GRID) {
                     add(GridShortcut(kind.category.kind.icon, kind.label) { actions.onKind(kind) })
@@ -1574,6 +1576,7 @@ private fun KindGrid(
                 actions.onOpenSaved?.let { openSaved ->
                     add(GridShortcut(AppIcons.BookmarkBorder, BOOKMARKS_LABEL, openSaved))
                 }
+                add(GridShortcut(AppIcons.Forest, NATURE_LABEL, actions.onNature))
             }
         }
     val measurer = rememberTextMeasurer()
@@ -1619,6 +1622,7 @@ internal fun gridColumns(
 ): Int = listOf(GRID_COLUMNS, GRID_COLUMNS / 2).firstOrNull { columns -> (width - gap * (columns - 1)) / columns >= widestWord } ?: 1
 
 internal const val GRID_COLUMNS = 4
+internal const val NATURE_LABEL = "Nature"
 
 @Composable
 private fun KindTile(

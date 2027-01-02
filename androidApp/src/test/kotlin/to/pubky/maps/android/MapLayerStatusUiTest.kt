@@ -196,7 +196,7 @@ class MapLayerStatusUiTest {
         show()
         compose.onNodeWithContentDescription("Map layers").performClick()
         compose.waitForIdle()
-        for (detail in MapDetail.entries) {
+        for (detail in MapDetail.entries.filter { it.inLayersPanel }) {
             details = setOf(detail)
             usable = true
             statuses = mapOf(detail to MapDetailStatus.TooFarOut(16.0))

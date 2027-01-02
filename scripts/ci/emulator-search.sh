@@ -573,11 +573,10 @@ adb shell input keyevent KEYCODE_BACK
 wait_for "Search" 10 > /dev/null || fail "back from the vegan badge's place did not return to the map"
 layer_switch "Vegan" false
 
-# Foraging: over Zürich cell (473, 85) centre (47.35, 8.55) at zoom 14, turning Foraging on asks
-# Open-Meteo for the 14-day history and Overpass for forest leaf types, drawing both the cell's
-# badge and the forest badges; tapping the cell badge opens the Foraging forecast sheet. In Northern
-# winter (Dec–Feb) Foraging is hidden in Zürich's panel and shown in the Southern Hemisphere (Sydney),
-# so it is turned on there and the map goes back to Zürich.
+# Foraging (Nature theme): over Zürich cell (473, 85) centre (47.35, 8.55) at zoom 14, opening Nature
+# from Map layers opens the theme frame, asks Open-Meteo for the 14-day history and Overpass for
+# forest leaf types, and draws both the cell's badge and the forest badges; tapping the cell badge
+# opens the Foraging forecast inside the theme sheet.
 # A typed point goes to the middle of the map its Coordinates card leaves above it, or to the whole
 # map's middle when that room has not settled within 600 ms; Back leaves the map there. From
 # 47.35, 8.55 the room's middle left one recorded forest in view, beside a road shield at the top,
@@ -602,37 +601,10 @@ foraging_spots() {
 }
 foraging_spots foraging-before > "$out/foraging-before.txt" || fail "png_spots could not read foraging-before.png"
 before=$(head -1 "$out/foraging-before.txt")
-open_layers "Foraging"
-in_season=false
-if layer_row "Foraging"; then in_season=true; fi
-back_until_gone "Drag handle" 15 || fail "Back did not close the layers panel"
-if $in_season; then
-    layer_switch "Foraging" true
-else
-    xy=$(wait_for "Search" 10) || fail "no search bar for Sydney Foraging"
-    tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open for Sydney Foraging"
-    sleep 1
-    adb shell input text "'geo:-33.86,151.21?z=14'"
-    adb shell input keyevent KEYCODE_ENTER
-    wait_for "Coordinates" 15 > /dev/null || fail "Sydney geo link did not open a card"
-    sleep 3  # the move: up to 600 ms for the card's room, then a flight of up to 1.2 s (slow emulator frames)
-    adb shell input keyevent KEYCODE_BACK
-    wait_for "Search" 10 > /dev/null || fail "no search bar after Sydney coordinates"
-    layer_switch "Foraging" true
-    xy=$(wait_for "Search" 10) || fail "no search bar returning to Zürich"
-    tap_to "$xy" "Search" "Back" 10 > /dev/null || fail "the search bar did not open returning to Zürich"
-    sleep 1
-    adb shell input text "'geo:$foraging_geo?z=14'"
-    adb shell input keyevent KEYCODE_ENTER
-    wait_for "Coordinates" 15 > /dev/null || fail "Foraging cell geo link did not open a card on return"
-    sleep 3  # the move: up to 600 ms for the card's room, then a flight of up to 1.2 s (slow emulator frames)
-    adb shell input keyevent KEYCODE_BACK
-    wait_for "Search" 10 > /dev/null || fail "no search bar after returning to Zürich"
-    # Typed coordinates never leave the phone: a layer that is already on asks nothing there until the
-    # map is moved. A slow drag of 60 px, so the map stops where the finger does.
-    sleep 1
-    adb shell input swipe 540 1200 540 1140 800
-fi
+open_layers "Nature"
+layer_row "Nature" || fail "the layers panel has no Nature theme"
+adb shell input tap $layer_xy  # not tap_to: opens the Nature theme and closes the layers panel
+wait_for "Close Nature" 10 > /dev/null || fail "tapping Nature did not open the Nature theme"
 for take in 1 2 3 4 5 6; do
     sleep 2
     screenshot foraging
@@ -718,8 +690,7 @@ assert all(l['ua'].startswith('PubkyMaps/') for l in rev), 'a Photon /reverse re
 " "$log" || fail "the foraging sheet did not query Photon /reverse for local rules"
 check_alive "foraging sheet"
 adb shell input keyevent KEYCODE_BACK
-wait_for "Search" 10 > /dev/null || fail "back from Foraging forecast did not return to the map"
-layer_switch "Foraging" false
+wait_for "Search" 10 > /dev/null || fail "back from Nature theme did not return to the map"
 
 # Trail conditions (part of Hiking): over Uetliberg cell (543, 3030) at zoom 14, turning Hiking on asks
 # Overpass for sac_scale ways and draws yellow/red/blue trail lines; tapping a line opens its

@@ -195,15 +195,15 @@ def main():
     forest_region = region_of(script, "forest_spots")
     cell_region = region_of(script, "foraging_spots")
 
-    if "# Foraging:" not in script or "# Trail conditions" not in script:
-        print("FAIL: emulator-search.sh has no '# Foraging:' ... '# Trail conditions' section")
+    if "# Foraging (Nature theme):" not in script or "# Trail conditions" not in script:
+        print("FAIL: emulator-search.sh has no '# Foraging (Nature theme):' ... '# Trail conditions' section")
         return 1
-    section = script[script.index("# Foraging:") : script.index("# Trail conditions")]
+    section = script[script.index("# Foraging (Nature theme):") : script.index("# Trail conditions")]
     links = re.findall(r"geo:(-?[\d.]+,-?[\d.]+)\?z=14", section)
-    if links != ["-33.86,151.21"]:
-        failures.append(f"the Foraging section types a geo: link other than Sydney's and the point: {links}")
-    if section.count("'geo:$foraging_geo?z=14'") != 2:
-        failures.append("the Foraging section does not open the point twice (first visit, back from Sydney)")
+    if links:
+        failures.append(f"the Foraging section types an unexpected geo: link: {links}")
+    if section.count("'geo:$foraging_geo?z=14'") != 1:
+        failures.append("the Foraging section does not open the foraging point once")
 
     cell = re.search(r'^FORAGING_FOREST_CELL = "\[bbox:([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)\]"$', server, re.M)
     if not cell:

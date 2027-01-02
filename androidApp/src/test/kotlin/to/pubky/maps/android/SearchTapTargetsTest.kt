@@ -152,7 +152,17 @@ class SearchTapTargetsTest {
         show(SearchState(mode = SearchMode.Editing))
         assertEquals(
             listOf("Back", "Search") + SEARCH_GRID.map { it.label } +
-                listOf("Overnight", "Events", "Bookmarks", "Conditorei Schober", "zoo", "Uetliberg", "47.37, 8.54", "bahnhofstrasse 1"),
+                listOf(
+                    "Overnight",
+                    "Events",
+                    "Bookmarks",
+                    "Nature",
+                    "Conditorei Schober",
+                    "zoo",
+                    "Uetliberg",
+                    "47.37, 8.54",
+                    "bahnhofstrasse 1",
+                ),
             tapTargets(),
         )
     }
@@ -186,7 +196,7 @@ class SearchTapTargetsTest {
         compose.waitForIdle()
         assertEquals(
             listOf("Back", "Search") + SEARCH_GRID.map { it.label } +
-                listOf("Overnight", "Events", "Conditorei Schober", "zoo", "Uetliberg", "47.37, 8.54", "bahnhofstrasse 1"),
+                listOf("Overnight", "Events", "Nature", "Conditorei Schober", "zoo", "Uetliberg", "47.37, 8.54", "bahnhofstrasse 1"),
             tapTargets(),
         )
     }

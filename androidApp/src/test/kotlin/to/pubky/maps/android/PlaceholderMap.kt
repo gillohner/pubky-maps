@@ -29,6 +29,7 @@ import to.pubky.maps.map.MapPlacesFallback
 import to.pubky.maps.map.MapRegionsUi
 import to.pubky.maps.map.MapScreen
 import to.pubky.maps.map.MapSearch
+import to.pubky.maps.map.MapThemeUi
 import to.pubky.maps.map.PlacePageSlot
 import to.pubky.maps.map.RoutePickPrompt
 import to.pubky.maps.map.StartSearch
@@ -131,6 +132,7 @@ internal fun PlaceholderMap(
     onCloseForagingCell: () -> Unit = {},
     emissionZone: MapEmissionZoneDetail? = null,
     onCloseEmissionZone: () -> Unit = {},
+    theme: MapThemeUi? = null,
     imageryNote: String? = null,
     layerNotice: MapNotice.LayerStatus? = null,
     onTapLayerNotice: (MapNotice.LayerStatus) -> Unit = {},
@@ -190,6 +192,7 @@ internal fun PlaceholderMap(
         onCloseForagingCell = onCloseForagingCell,
         emissionZone = emissionZone,
         onCloseEmissionZone = onCloseEmissionZone,
+        theme = theme,
         imageryNote = imageryNote,
         layerNotice = layerNotice,
         onTapLayerNotice = onTapLayerNotice,

@@ -35,7 +35,7 @@ With an empty field the page shows, in this order:
    without adding "Overnight" to your recent searches), **Events** (searches at once for upcoming
    events around the map ([Events](#events)) without adding "Events" to your recent searches), and
    **Bookmarks** (stays on the search page and opens your Bookmarks and Collections, also reachable
-   directly from [You](you.md)). Each tile is its icon in a tonal circle over its word. Where the
+   directly from [You](you.md)), and **Nature** (opens the Nature theme on the map, [Nature theme](map.md#nature-theme-and-foraging)). Each tile is its icon in a tonal circle over its word. Where the
    longest word ("Supermarkets") does not fit a quarter of the width, as from a font size of about
    130 % on a phone, the grid is two tiles wide, and one where it does not fit half: no word is
    broken.
@@ -44,7 +44,7 @@ With an empty field the page shows, in this order:
 - The tile of a kind of place searches its word at once, as if you had typed it and pressed Search, and shows the results
   on the map ([A kind of place](#a-kind-of-place)). A tile's search is not added to the recent
   searches: the grid is always there.
-- Typed text takes the grid (the kinds, **Overnight**, **Events** and **Bookmarks**) away. Under 3 characters the list shows the recent
+- Typed text takes the grid (the kinds, **Overnight**, **Events**, **Bookmarks** and **Nature**) away. Under 3 characters the list shows the recent
   searches that start with the text; from 3 on, the results.
 - The search for an end of a route ([Another start or destination](directions.md#another-start-or-destination))
   has the same page without the grid (**Overnight** and **Events** are omitted, while **Bookmarks** stays as its own row): an end is a place, not a kind of place or an event.

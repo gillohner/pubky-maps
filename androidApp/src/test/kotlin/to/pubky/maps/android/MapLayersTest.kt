@@ -65,6 +65,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
+import to.pubky.maps.config.MapTheme
 import to.pubky.maps.config.MapType
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
@@ -117,7 +118,8 @@ class MapLayersTest {
     private var type by mutableStateOf(MapType.Default)
     private var details by mutableStateOf(MapLayerChoice.DEFAULT_DETAILS)
     private var usable by mutableStateOf(true)
-    private var foragingInSeason by mutableStateOf(false)
+    private var activeTheme by mutableStateOf<MapTheme?>(null)
+    private var openedThemes = mutableListOf<MapTheme>()
     private var hasEmissionClass by mutableStateOf(false)
     private var emissionZone by mutableStateOf<MapEmissionZoneDetail?>(null)
     private var openedMyVehicle = 0
@@ -181,8 +183,12 @@ class MapLayersTest {
                                     unreachable = unreachable,
                                     onRetry = { retries++ },
                                     bitcoinNeedsList = bitcoinNeedsList,
-                                    foragingInSeason = foragingInSeason,
                                     hasEmissionClass = hasEmissionClass,
+                                    activeTheme = activeTheme,
+                                    onOpenTheme = { theme ->
+                                        openedThemes += theme
+                                        activeTheme = theme
+                                    },
                                 )
                             } else {
                                 null
@@ -200,6 +206,8 @@ class MapLayersTest {
     }
 
     private fun detail(name: String) = compose.onNode(isToggleable() and hasText(name))
+
+    private fun theme(name: String) = compose.onNode(inPanel and hasClickAction() and hasText(name))
 
     private fun mapType(name: String) = compose.onNode(isSelectable() and hasText(name))
 
@@ -228,46 +236,46 @@ class MapLayersTest {
         compose.onNodeWithText("Map type").assertIsDisplayed()
         compose.onNodeWithText("On the map").assertIsDisplayed()
         compose.onNodeWithText("Highlight places").assertIsDisplayed()
+        compose.onNodeWithText("Themes").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Offline mode").assertDoesNotExist()
         compose.onNodeWithText("Trail conditions").assertDoesNotExist()
         compose.onNodeWithText("Foraging").assertDoesNotExist()
         compose.onNodeWithText("Emission zones").assertDoesNotExist()
-        val visibleDetails = MapDetail.entries.filter { it != MapDetail.Foraging && it != MapDetail.EmissionZones }
+        val visibleDetails = MapDetail.entries.filter { it.inLayersPanel && it != MapDetail.EmissionZones }
         assertEquals(
             // The handle steps the panel between half the screen and its top.
-            listOf(SHEET_HANDLE, "Default", "Terrain", "Satellite") + visibleDetails.map { it.title },
+            listOf(SHEET_HANDLE, "Default", "Terrain", "Satellite") +
+                visibleDetails.map { it.title } +
+                MapTheme.entries.map { it.title },
             tapTargets(),
         )
         for (name in listOf("Default", "Terrain", "Satellite")) mapType(name).assertTouchTargetAtLeast48Dp()
         for (layer in visibleDetails) detail(layer.title).assertTouchTargetAtLeast48Dp()
+        for (item in MapTheme.entries) theme(item.title).assertTouchTargetAtLeast48Dp()
     }
 
     @Test
-    fun foragingShowsOnlyInSeasonOrWhenAlreadyOn() {
+    fun natureThemeShowsInThemesOpensThemeAndReflectsPinnedState() {
         show()
         openLayers()
         detail("Foraging").assertDoesNotExist()
+        theme("Nature").performScrollTo().assertIsDisplayed()
 
-        foragingInSeason = true
+        // Tapping Nature closes Layers and opens the Nature theme.
+        theme("Nature").performClick()
         compose.waitForIdle()
-        detail("Foraging").performScrollTo().assertIsDisplayed().assertIsOff()
+        assertEquals(listOf(MapTheme.Nature), openedThemes)
+        panel().assertDoesNotExist()
 
-        foragingInSeason = false
-        compose.waitForIdle()
-        detail("Foraging").assertDoesNotExist()
-
+        // Reopening Layers while Nature is active shows "Open"; pinning shows "Pinned" when closed.
+        openLayers()
+        theme("Nature").performScrollTo().assertIsDisplayed().assert(stateIs("Open"))
         closeByTheHandle()
+
+        activeTheme = null
         details = details + MapDetail.Foraging
         openLayers()
-        detail("Foraging").performScrollTo().assertIsDisplayed().assertIsOn()
-
-        // Turning Foraging off while out of season keeps its tile in the open panel until closed so
-        // an accidental tap can be undone (and UI tests can verify the off state), then hides on reopen.
-        detail("Foraging").performClick()
-        detail("Foraging").assertIsDisplayed().assertIsOff()
-        closeByTheHandle()
-        openLayers()
-        detail("Foraging").assertDoesNotExist()
+        theme("Nature").performScrollTo().assertIsDisplayed().assert(stateIs("Pinned"))
     }
 
     @Test
@@ -583,7 +591,8 @@ class MapLayersTest {
         val highTop = panel().getUnclippedBoundsInRoot().top.value
         assertTrue("the panel rose from $lowTop to $highTop", highTop < lowTop - 100f)
         handle.assert(stateIs("Open"))
-        detail(MapDetail.entries.last { it != MapDetail.Foraging && it != MapDetail.EmissionZones }.title).assertIsDisplayed()
+        detail(MapDetail.entries.last { it.inLayersPanel && it != MapDetail.EmissionZones }.title).performScrollTo().assertIsDisplayed()
+        theme("Nature").performScrollTo().assertIsDisplayed()
         val collapse = handle.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Collapse" }
         compose.runOnIdle { collapse.action() }
         compose.waitForIdle()
@@ -698,10 +707,9 @@ class MapLayersTest {
     }
 
     @Test
-    @Config(qualifiers = "w412dp-h1700dp-notnight-mdpi")
+    @Config(qualifiers = "w412dp-h1900dp-notnight-mdpi")
     fun aRaisedLayersPanelReturnsToFullWhenContentShrinksBelowHalfAndGrowsAgain() {
         usable = false
-        foragingInSeason = true
         hasEmissionClass = true
         details = details + MapDetail.Bitcoin + MapDetail.Foraging + MapDetail.EmissionZones
         bitcoinNeedsList = true
@@ -718,7 +726,6 @@ class MapLayersTest {
 
         // Content shrinks below half: only one stop remains while short.
         usable = true
-        foragingInSeason = false
         hasEmissionClass = false
         details = MapLayerChoice.DEFAULT_DETAILS
         bitcoinNeedsList = false
@@ -729,7 +736,6 @@ class MapLayersTest {
 
         // Content grows past half again: the panel returns to Full instead of dropping back to half.
         usable = false
-        foragingInSeason = true
         hasEmissionClass = true
         details = details + MapDetail.Bitcoin + MapDetail.Foraging + MapDetail.EmissionZones
         bitcoinNeedsList = true
@@ -746,7 +752,6 @@ class MapLayersTest {
         assertEquals(lowTop, panel().getUnclippedBoundsInRoot().top.value, 1f)
 
         usable = true
-        foragingInSeason = false
         hasEmissionClass = false
         details = MapLayerChoice.DEFAULT_DETAILS
         bitcoinNeedsList = false
@@ -754,7 +759,6 @@ class MapLayersTest {
         compose.waitForIdle()
 
         usable = false
-        foragingInSeason = true
         hasEmissionClass = true
         details = details + MapDetail.Bitcoin + MapDetail.Foraging + MapDetail.EmissionZones
         bitcoinNeedsList = true
@@ -765,7 +769,7 @@ class MapLayersTest {
     }
 
     @Test
-    @Config(qualifiers = "w412dp-h1700dp-notnight-mdpi")
+    @Config(qualifiers = "w412dp-h1900dp-notnight-mdpi")
     fun aCancelledCloseDragWithOneOpenStopStaysAtHalfWhenThePanelGrows() {
         show()
         openLayers()
@@ -780,7 +784,6 @@ class MapLayersTest {
 
         // Content grows past half: the panel stays at half instead of jumping to Full.
         usable = false
-        foragingInSeason = true
         hasEmissionClass = true
         details = details + MapDetail.Bitcoin + MapDetail.Foraging + MapDetail.EmissionZones
         bitcoinNeedsList = true
@@ -790,7 +793,6 @@ class MapLayersTest {
 
         // Dragging all the way down while only one open stop exists still closes the panel.
         usable = true
-        foragingInSeason = false
         hasEmissionClass = false
         details = MapLayerChoice.DEFAULT_DETAILS
         bitcoinNeedsList = false
@@ -1015,11 +1017,12 @@ class MapLayersTest {
         unreachable = listOf("the hiking layer")
         show()
         openLayers()
-        for (layer in MapDetail.entries.filter { it != MapDetail.Foraging && it != MapDetail.EmissionZones }) {
+        for (layer in MapDetail.entries.filter { it.inLayersPanel && it != MapDetail.EmissionZones }) {
             detail(
                 layer.title,
             ).assertExists()
         }
+        theme("Nature").assertExists()
         captureScreenRoboImage("screenshots/map-layers-large-font-phone-light.png")
         // No text of the panel is cut or ellipsized: each wraps to the lines it needs and every line fits its box.
         val texts =
