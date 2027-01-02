@@ -952,7 +952,8 @@ private fun isMotorhomeOsmCategory(osmCategory: String?): Boolean {
 /**
  * Concise charger/fuel summary for a search result row: plugs (or [PLUG_NOT_KNOWN] when missing on a
  * charging station), fuel types (including LPG and AdBlue), operator (when not already in [title]),
- * fee, and payment methods. Null for non-charger/non-fuel places without sockets or fuels.
+ * fee (unless [includeFee] is false), and payment methods. Null for non-charger/non-fuel places without
+ * sockets or fuels.
  */
 internal fun chargerFuelSummaryText(
     title: String,
@@ -961,11 +962,12 @@ internal fun chargerFuelSummaryText(
     osm: OsmDetails?,
     includeMissingPlug: Boolean = true,
     includeFuels: Boolean = true,
+    includeFee: Boolean = true,
 ): String? {
     val sockets = osm?.sockets.orEmpty()
     val fuels = if (includeFuels) osm?.fuels.orEmpty() else emptyList()
     val operatorPart = osm?.operator?.takeIf { op -> !title.contains(op, ignoreCase = true) }
-    val feePart = osm?.fee
+    val feePart = osm?.fee?.takeIf { includeFee }
     val payPart = osm?.let { (it.payments + it.bitcoin).distinct() }?.takeIf { it.isNotEmpty() }?.joinToString(", ")
     if (!isChargingStation && !isFuelStation && sockets.isEmpty() && fuels.isEmpty()) return null
     val plugsPart =
@@ -1045,7 +1047,17 @@ internal fun placeDetailsSummaryText(
     includeOvernightAmenities: Boolean = true,
     unit: DistanceUnit,
 ): String? {
-    val chargerFuel = chargerFuelSummaryText(title, isChargingStation, isFuelStation, osm, includeMissingPlug, includeFuels)
+    // With the overnight line shown above ([includeOvernightAmenities] false), it already says the price.
+    val chargerFuel =
+        chargerFuelSummaryText(
+            title,
+            isChargingStation,
+            isFuelStation,
+            osm,
+            includeMissingPlug,
+            includeFuels,
+            includeFee = includeOvernightAmenities,
+        )
     if (!isMotorhomePlace && osm?.hasMotorhomeFacts != true) return chargerFuel
     val feePart = if (chargerFuel != null || !includeOvernightAmenities) null else osm?.fee
     val powerPart =

@@ -2004,9 +2004,19 @@ class MotorhomeDetailsAndSearchTest {
             OvernightRowSummary(priceText = "Free", hasPower = true, hasWater = false, hasDump = false),
             carParkFirst.overnightSummary(),
         )
-        assertTrue(
-            assertNotNull(carParkFirst.rowDetailsSummary(includeMissingPlug = true, unit = DistanceUnit.Kilometres))
-                .startsWith(to.pubky.maps.place.PLUG_NOT_KNOWN),
+        // The overnight line above says "Free" and the power: the details line does not repeat them.
+        assertEquals(
+            "${to.pubky.maps.place.PLUG_NOT_KNOWN} · Motorhomes allowed",
+            carParkFirst.rowDetailsSummary(
+                includeMissingPlug = true,
+                includeOvernightAmenities = false,
+                unit = DistanceUnit.Kilometres,
+            ),
+        )
+        // With no overnight line the details line keeps the price.
+        assertEquals(
+            "${to.pubky.maps.place.PLUG_NOT_KNOWN} · Free · Motorhomes allowed · Power hookup",
+            carParkFirst.rowDetailsSummary(includeMissingPlug = true, unit = DistanceUnit.Kilometres),
         )
         // A charger or petrol station first keeps today's rule: no overnight line.
         assertNull(row("charging_station;parking").overnightSummary())

@@ -61,6 +61,7 @@ import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SearchTypeFilter
 import to.pubky.maps.search.SourceAnswer
 import to.pubky.maps.search.alongRouteFuelEntry
+import to.pubky.maps.search.categoryOf
 import to.pubky.maps.search.distanceMeters
 import to.pubky.maps.search.registerTestSearchAssets
 import kotlin.math.PI
@@ -715,12 +716,15 @@ class FuelPricesTest {
 
     @Test
     fun searchControllerLoadsFuelPricesForNamedFuelStationTextSearchInSupportedCountry() {
-        // Also a station whose `amenity` is a `;` list (`fuel;car_wash`).
-        for (amenity in listOf("fuel", "fuel;car_wash")) fuelPricesForNamedStation(amenity)
+        // Also a station whose `amenity` is a `;` list (`fuel;car_wash`), and one an offline map finds when Photon is down.
+        for (amenity in listOf("fuel", "fuel;car_wash")) {
+            for (offlineOnly in listOf(false, true)) fuelPricesForNamedStation(amenity to offlineOnly)
+        }
     }
 
-    private fun fuelPricesForNamedStation(amenity: String) =
+    private fun fuelPricesForNamedStation(case: Pair<String, Boolean>) =
         runTest {
+            val (amenity, offlineOnly) = case
             val dispatcher = StandardTestDispatcher(testScheduler)
             val area = SearchArea(centre = paris, zoom = 14.0, halfDiagonalMeters = 2_000.0)
             val totalStation =
@@ -745,7 +749,11 @@ class FuelPricesTest {
                         query: String,
                         area: SearchArea,
                         within: GeoBox?,
-                    ) = SourceAnswer.Answered(listOf(totalStation), "https://photon.example")
+                    ) = if (offlineOnly) {
+                        SourceAnswer.Unreachable
+                    } else {
+                        SourceAnswer.Answered(listOf(totalStation), "https://photon.example")
+                    }
 
                     override suspend fun pinakes(
                         query: String,
@@ -754,6 +762,20 @@ class FuelPricesTest {
                         within: GeoBox?,
                         filters: SearchFilters,
                     ) = SourceAnswer.Answered(PinakesAnswer(emptyList<PinakesPlace>()), "https://pinakes.example")
+                }
+            val offline =
+                OfflinePlaceSearch { _, _ ->
+                    listOf(
+                        OfflinePlace(
+                            osm = OsmId(OsmType.Node, 701),
+                            name = "TotalEnergies",
+                            point = paris,
+                            category = categoryOf("amenity", amenity, null),
+                            key = "amenity",
+                            value = amenity,
+                            facts = mapOf("amenity" to amenity),
+                        ),
+                    ).takeIf { offlineOnly }
                 }
             var loadedPointsCount = 0
             val fuelLookup =
@@ -792,6 +814,7 @@ class FuelPricesTest {
                     recents = InMemoryRecentSearchStore(),
                     scope = this,
                     fuelPrices = fuelLookup,
+                    offline = offline,
                     io = dispatcher,
                 )
             controller.startEditing()
@@ -799,7 +822,7 @@ class FuelPricesTest {
             controller.submit(area)
             advanceUntilIdle()
 
-            assertEquals(1, loadedPointsCount, amenity)
+            assertEquals(1, loadedPointsCount, "$amenity offline=$offlineOnly")
             assertEquals(
                 1.799,
                 controller.state.value.listed
