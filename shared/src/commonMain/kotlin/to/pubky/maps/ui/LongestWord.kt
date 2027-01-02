@@ -12,13 +12,15 @@ import androidx.compose.ui.unit.Constraints
 /**
  * Splits [text] on breakable whitespace while keeping non-breaking spaces (`U+00A0`, `U+2007`,
  * `U+202F`) attached to their neighbours, matching Compose line breaking across both JVM tests and
- * Android ICU (where `Regex("\\s+")` splits on `U+00A0`).
+ * Android ICU (where `Regex("\\s+")` splits on `U+00A0`). A zero-width space (`U+200B`, as
+ * [breakableAfterDots] puts after a host's dot) is a break too, so "Booking.com" counts as "Booking." and
+ * "com" there, as the line breaker cuts it.
  */
 internal fun splitBreakableWords(text: String): List<String> =
     buildList {
         var start = -1
         text.forEachIndexed { index, ch ->
-            val breakable = ch.isWhitespace() && ch != '\u00A0' && ch != '\u2007' && ch != '\u202F'
+            val breakable = (ch.isWhitespace() && ch != '\u00A0' && ch != '\u2007' && ch != '\u202F') || ch == '\u200B'
             if (breakable) {
                 if (start >= 0) {
                     add(text.substring(start, index))

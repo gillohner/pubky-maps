@@ -153,6 +153,7 @@ import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
+import to.pubky.maps.ui.LinkLabelText
 import to.pubky.maps.ui.MapSurfaces
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.NoteWithAction
@@ -162,6 +163,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
+import to.pubky.maps.ui.breakableAfterDots
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.keepFactSeparators
@@ -2024,8 +2026,10 @@ private fun DetailRow(
      * The labels of this row's section ("Search on Tripadvisor", "Search on Google Maps"): at large fonts on
      * a narrow screen, when a word of one of them would break beside the decorative icon ("Tripadvis" /
      * "or") but fits the whole row, every row of the section gives the icon's room to its text, so the
-     * rows stay aligned, as the coordinates row drops its pin. A word too long for the whole row
-     * ("Booking.com" at 200 dp) breaks either way and does not decide. Empty for rows whose text can be a web
+     * rows stay aligned, as the coordinates row drops its pin. These labels are site names: a row that
+     * has them draws its text through [LinkLabelText], so a name wider than the whole row ("Booking.com"
+     * at 200 dp) breaks after its dot ("Booking." / "com"), and the icon steps aside when that part fits
+     * the row but not beside the icon. Empty for rows whose text can be a web
      * address, an email or a fact: an address breaks at its slashes and dots, which the measure of whole
      * words does not see, so those rows keep their icon.
      */
@@ -2033,17 +2037,18 @@ private fun DetailRow(
     onClick: (() -> Unit)? = null,
 ) {
     val style = MaterialTheme.typography.bodyLarge
-    val wordWidthsPx = rememberWordWidthsPx(iconStepsAsideFor.map { it to style })
+    val wordWidthsPx = rememberWordWidthsPx(iconStepsAsideFor.map { breakableAfterDots(it) to style })
+    val color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     Layout(
         contents =
             listOf(
                 { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                 {
-                    Text(
-                        text,
-                        style = style,
-                        color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    )
+                    if (iconStepsAsideFor.isEmpty()) {
+                        Text(text, style = style, color = color)
+                    } else {
+                        LinkLabelText(text, style = style, color = color)
+                    }
                 },
             ),
         modifier =

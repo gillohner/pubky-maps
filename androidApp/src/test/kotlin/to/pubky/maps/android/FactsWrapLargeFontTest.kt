@@ -27,7 +27,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -600,8 +599,8 @@ class FactsWrapLargeFontTest {
      * The "Look it up on" rows ("Search on Tripadvisor", "Search on Booking.com")
      * keep every word whole from a 200 dp split screen to a 412 dp phone: where a word would not fit
      * beside the row's icon, the icon steps aside, as the coordinates row's pin does. Where it fits, the
-     * icon stays, and the rows of the section start at the same edge. Only a word wider than the whole
-     * row may break.
+     * icon stays, and the rows of the section start at the same edge. A site name wider than the whole
+     * row breaks after its dot ("Booking." / "com"), never between two letters.
      */
     @Test
     fun thePlacePagesLookUpRowsBreakNoWordInTheMiddle() {
@@ -642,22 +641,15 @@ class FactsWrapLargeFontTest {
                 compose.waitForIdle()
                 for (row in texts) {
                     val layout = layoutOf(row)
-                    val input = layout.layoutInput
-                    val measurer = TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
-                    val rowWidthPx = with(input.density) { (w - 32).dp.toPx() }
+                    // The drawn text: a site name's dot may carry a break ("Booking.\u200Bcom").
+                    val drawn = layout.layoutInput.text.text
                     for (line in 0 until layout.lineCount - 1) {
                         val start = layout.getLineStart(line)
                         val end = layout.getLineEnd(line)
-                        if (!row[end - 1].isLetterOrDigit() || !row[end].isLetterOrDigit()) continue
-                        // Only a word wider than the whole row ("Booking.com" at 200 dp) may break.
-                        val wordStart = row.lastIndexOf(' ', end - 1) + 1
-                        val wordEnd = row.indexOf(' ', end).let { if (it < 0) row.length else it }
-                        val word = row.substring(wordStart, wordEnd)
-                        val wordPx = measurer.measure(word, input.style, softWrap = false, maxLines = 1).size.width
                         assertTrue(
-                            "at $w dp '$row' breaks inside a word: '${row.substring(start, end)}' / " +
-                                "'${row.substring(end, layout.getLineEnd(line + 1))}'",
-                            wordPx > rowWidthPx,
+                            "at $w dp '$row' breaks inside a word: '${drawn.substring(start, end)}' / " +
+                                "'${drawn.substring(end, layout.getLineEnd(line + 1))}'",
+                            !drawn[end - 1].isLetterOrDigit() || !drawn[end].isLetterOrDigit(),
                         )
                     }
                 }
@@ -676,6 +668,29 @@ class FactsWrapLargeFontTest {
         compose.runOnUiThread { shownPage = pageOf("tourism/hotel") }
         compose.waitForIdle()
         assertRowsWhole(listOf("Search on Booking.com") + rows)
+        // At 200 dp "Booking.com" is wider than the row: it breaks after its dot, and TalkBack still reads it whole.
+        compose.runOnUiThread { width = 200 }
+        compose.waitForIdle()
+        val booking = layoutOf("Search on Booking.com")
+        val lines =
+            (0 until booking.lineCount).map {
+                booking.layoutInput.text.text.substring(
+                    booking.getLineStart(it),
+                    booking.getLineEnd(it),
+                )
+            }
+        assertTrue(
+            "at 200 dp 'Booking.com' breaks after its dot: $lines",
+            lines.zipWithNext().any { (a, b) -> a.endsWith("Booking.\u200B") && b.startsWith("com") },
+        )
+        val row =
+            compose
+                .onNodeWithText("Search on Booking.com")
+                .assertHasClickAction()
+                .fetchSemanticsNode()
+                .config
+        assertEquals(listOf("Search on Booking.com"), row[SemanticsProperties.Text].map { it.text })
+        assertEquals("Search on Booking.com", row[SemanticsActions.OnClick].label)
     }
 
     /** A place page for an OSM node with [facts] on its card, as [thePlacePagesFactsNeverStartALineWithTheDot] shows it. */
