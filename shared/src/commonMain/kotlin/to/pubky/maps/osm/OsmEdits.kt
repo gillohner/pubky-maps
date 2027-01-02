@@ -53,11 +53,21 @@ internal const val OSM_CHANGESET_BATCH_METERS = 5_000.0
 internal val PRIMARY_POI_KEYS =
     listOf("shop", "amenity", "tourism", "craft", "office", "leisure", "healthcare", "club")
 
+/** OpenStreetMap site type whose overnight services ([OsmSiteService]) can be edited or added. */
+enum class OsmSiteKind(
+    val tag: OsmTag,
+) {
+    CaravanSite(OsmTag("tourism", "caravan_site")),
+    CampSite(OsmTag("tourism", "camp_site")),
+    Parking(OsmTag("amenity", "parking")),
+}
+
 /** Target OpenStreetMap element being corrected. */
 data class OsmEditTarget(
     val osm: OsmId,
     val name: String? = null,
     val point: GeoPoint? = null,
+    val siteKind: OsmSiteKind? = null,
 )
 
 /** Target coordinates and category for adding a missing OpenStreetMap place node. */

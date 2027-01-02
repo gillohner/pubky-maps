@@ -20,12 +20,13 @@ works without an OpenStreetMap account.
   the app reads the stored sign-in once more a moment later; if that fails too, the page says the
   saved sign-in could not be read. It stays on the phone: restart the app to try again.
 - On an OpenStreetMap place page, tap **Correct this place** to update opening hours, phone,
-  website, wheelchair access, vegan and vegetarian diet options, payment methods (with **Yes** /
-  **No** chips stacking below full-width labels when narrow or at large fonts), or to mark a place
-  closed for good (`disused:<tag>`). Outlined text fields reserve top clearance when floating labels
-  grow or wrap at large fonts so labels stay clear of section headings and earlier hints or errors.
-  The switches (**Closed for good**, **I checked this in person**) move under their text when a
-  word would not fit beside them.
+  website, the **Services** of a caravan site, camp site or car park, wheelchair access, vegan and
+  vegetarian diet options, payment methods (with **Yes** / **No** chips stacking below full-width
+  labels when narrow or at large fonts), or to mark a place closed for good (`disused:<tag>`).
+  Outlined text fields reserve top clearance when floating labels grow or wrap at large fonts so
+  labels stay clear of section headings and earlier hints or errors. The switches (**Closed for
+  good**, **I checked this in person**) move under their text when a word would not fit beside
+  them.
 - On a dropped pin or typed coordinates page, tap **Add a missing place** to check nearby
   OpenStreetMap places and add a new place node (`PUT /api/0.6/node/create`) with its category,
   name and optional details.
@@ -84,16 +85,22 @@ works without an OpenStreetMap account.
   such as toilets, ATMs, benches or drinking water), and fill any optional opening hours, phone,
   website, wheelchair, diet, payment and in-person verification fields. Never prefills from private
   pin names, Pinakes, Overture or Mangrove.
-- **Services of a site to sleep:** with **Caravan site**, **Camp site** or **Parking** as the place
-  type, the form also has **Services**. Answer each row with **Yes** or **No**, or tap the chosen
-  chip again to leave it open: **Motorhomes allowed** (camp site and parking; parking is in
-  [Overnight searches](search.md) only when it says yes), **Fee**, **Power hookup**, **Water to fill
-  a tank**, **Dump station** and **Toilets**, and on a caravan or camp site also **Showers**,
-  **Dogs allowed** and **Washing machine**. These are the tags the Overnight filters read
-  (`motorhome`, `fee`, `power_supply`, `water_point`, `sanitary_dump_station`, `toilets`, `shower`,
-  `dog`, `washing_machine`, each `yes` or `no`), so once OpenStreetMap has the new site it passes
-  **Free**, **Power** and the other filters. Your answers stay when you change the place type, but
-  only the rows the chosen type asks are sent. **Correct this place** does not ask them.
+- **Services of a site to sleep:** on a **Caravan site**, **Camp site** or **Parking**, both
+  **Add a missing place** (when that type is chosen) and **Correct this place** (after **Details**,
+  determined from the live OpenStreetMap element when read, else from the place's type on the page
+  or waiting edit) have **Services**. Answer each row with **Yes** or **No**, or tap the chosen chip
+  again to leave it open (or clear an existing `yes`/`no` tag on **Correct this place**):
+  **Motorhomes allowed** (camp site and parking; parking is in [Overnight searches](search.md) only
+  when it says yes), **Fee**, **Power hookup**, **Water to fill a tank**, **Dump station** and
+  **Toilets**, and on a caravan or camp site also **Showers**, **Dogs allowed** and **Washing
+  machine**. These are the tags the Overnight filters read (`motorhome`, `fee`, `power_supply`,
+  `water_point`, `sanitary_dump_station`, `toilets`, `shower`, `dog`, `washing_machine`, each `yes`
+  or `no`), so once OpenStreetMap has the new or updated site it passes **Free**, **Power** and the
+  other filters (and the place page shows your update right away with **"The map updates later."**).
+  When correcting an existing place, any other OpenStreetMap tag value (such as a specific fee or
+  plug) shows below the row as **`On OpenStreetMap: …`** and stays untouched unless you pick
+  **Yes** or **No**. In **Add a missing place**, your answers stay when you change the place type,
+  but only the rows the chosen type asks are sent.
 - **From the Overnight view:** on the page of a point picked with **Add a spot**
   ([Search](search.md)), **Add a missing place** lists **Camp site**, **Caravan site** and
   **Parking** first. Choosing **Parking** there answers **Motorhomes allowed** with **Yes**, so the

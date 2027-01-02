@@ -11,6 +11,7 @@ import java.util.Properties
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /** The notes waiting for a connection on this machine's SQLite (the app uses Android's). */
 class SqlNoteOutboxTest {
@@ -347,7 +348,26 @@ class SqlNoteOutboxTest {
         assertEquals("Café Luna", restoredCreatedLocal.tags["name"])
         reopened.deleteLocalCreatedPlace("c-sent")
         assertEquals(emptyList<LocalCreatedOsmPlace>(), reopened.localCreatedPlaces())
+
+        // Waiting edits preserve target.siteKind (CaravanSite / CampSite / Parking) across restarts.
+        val campTarget = OsmEditTarget(OsmId(OsmType.Node, 700), "Karura Camp", pin, OsmSiteKind.CampSite)
+        reopened.put(
+            WaitingOsmEdit(
+                id = "e-camp",
+                target = campTarget,
+                patch = OsmEditPatch(setTags = mapOf("water_point" to "yes"), hasBaseline = false),
+                comment = "Update services for Karura Camp",
+                surveyed = true,
+                writtenAt = 700L,
+            ),
+        )
         reopenedDriver.close()
+
+        val reopenedAgain = JdbcSqliteDriver("jdbc:sqlite:${dbFile.path}", Properties())
+        val campEdit = SqlOsmEditOutbox(reopenedAgain).waiting().first { it.id == "e-camp" }
+        assertEquals(OsmSiteKind.CampSite, campEdit.target?.siteKind)
+        assertNull(campEdit.createTarget)
+        reopenedAgain.close()
     }
 
     @Test

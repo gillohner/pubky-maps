@@ -22,16 +22,19 @@ class OsmFormSaverTest {
                 vegan = OsmDietChoice.Only,
                 vegetarian = OsmDietChoice.Yes,
                 payments = mapOf(OsmPaymentKind.CreditCards to true, OsmPaymentKind.Cash to false),
+                services = mapOf(OsmSiteService.Power to true, OsmSiteService.Fee to false),
                 closedForGood = false,
                 surveyed = true,
             )
         val saved = with(OsmPlaceFormSaver) { scope.save(form) }
         assertEquals(form, OsmPlaceFormSaver.restore(assertNotNull(saved)))
+        // A 9-item list saved before services (or passed by OsmAddPlaceFormSaver) restores with empty services.
+        assertEquals(form.copy(services = emptyMap()), OsmPlaceFormSaver.restore((saved as List<*>).dropLast(1)))
 
         // Truncated or oversized lists
         assertNull(OsmPlaceFormSaver.restore(emptyList<Any?>()))
         assertNull(OsmPlaceFormSaver.restore(listOf("", "", "", null, null, null, false, false)))
-        assertNull(OsmPlaceFormSaver.restore(List(10) { "" }))
+        assertNull(OsmPlaceFormSaver.restore(List(11) { "" }))
         // Wrong scalar / enum types
         assertNull(OsmPlaceFormSaver.restore(listOf(123, "", "", null, null, null, false, false, "")))
         assertNull(OsmPlaceFormSaver.restore(listOf("", 123, "", null, null, null, false, false, "")))
@@ -46,6 +49,10 @@ class OsmFormSaverTest {
         assertNull(OsmPlaceFormSaver.restore(listOf("", "", "", null, null, null, false, false, "BOGUS=true")))
         assertNull(OsmPlaceFormSaver.restore(listOf("", "", "", null, null, null, false, false, "Cash=maybe")))
         assertNull(OsmPlaceFormSaver.restore(listOf("", "", "", null, null, null, false, false, "Cash")))
+        assertNull(OsmPlaceFormSaver.restore(listOf("", "", "", null, null, null, false, false, "", 42)))
+        assertNull(OsmPlaceFormSaver.restore(listOf("", "", "", null, null, null, false, false, "", "BOGUS=true")))
+        assertNull(OsmPlaceFormSaver.restore(listOf("", "", "", null, null, null, false, false, "", "Power=maybe")))
+        assertNull(OsmPlaceFormSaver.restore(listOf("", "", "", null, null, null, false, false, "", "Power")))
     }
 
     @Test
