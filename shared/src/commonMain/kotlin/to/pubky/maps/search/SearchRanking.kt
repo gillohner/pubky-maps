@@ -171,17 +171,22 @@ data class SearchResult(
      * First-line price and utility icon summary for overnight/camping/motorhome rows; a place that is a charger
      * or petrol station only second (`amenity=parking;charging_station`) keeps it.
      */
-    internal fun overnightSummary(): OvernightRowSummary? {
-        val otherFirst =
-            to.pubky.maps.place
-                .isNamedByOtherAmenity(place.facts)
-        return overnightRowSummary(
+    internal fun overnightSummary(): OvernightRowSummary? =
+        overnightRowSummary(
             isOvernightPlace = isOvernightPlace,
-            isChargingStation = isChargingStation && !otherFirst,
-            isFuelStation = isFuelStation && !otherFirst,
+            isChargingStation = isChargingStation && !isNamedByOtherAmenity,
+            isFuelStation = isFuelStation && !isNamedByOtherAmenity,
             osm = osmDetails,
         )
-    }
+
+    /**
+     * True when the first `amenity` value this row is named by, from its facts or else its raw Pinakes category,
+     * is neither a charger nor fuel (`parking;charging_station`): see [to.pubky.maps.place.isNamedByOtherAmenity].
+     */
+    internal val isNamedByOtherAmenity: Boolean
+        get() =
+            to.pubky.maps.place
+                .isNamedByOtherAmenity(category = place.category, facts = place.facts)
 
     /** Parsed OSM `maxlength` in metres, or null when absent or unparseable. */
     internal fun maxLengthMeters(): Double? = osmDetails?.maxLengthMeters ?: parseMaxLengthMeters(place.facts)

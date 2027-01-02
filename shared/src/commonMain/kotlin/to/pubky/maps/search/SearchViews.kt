@@ -1400,9 +1400,9 @@ private fun ResultRow(
 private val OVERNIGHT_ICON_SIZE = 16.sp
 
 /**
- * [SearchResult.overnightSummary] of [result], kept while what it reads stays: the row's facts too, since a
- * car park first in a `;` list (`amenity=parking;charging_station`) keeps the line a charger drops, and the
- * facts of a row may arrive after it is shown.
+ * [SearchResult.overnightSummary] of [result], kept while what it reads stays: also whether a `;` list names the
+ * row by a car park first (`amenity=parking;charging_station`), which keeps the line a charger drops; the facts
+ * or category that say it may arrive after the row is shown.
  */
 @Composable
 internal fun rememberOvernightSummary(result: SearchResult): OvernightRowSummary? =
@@ -1411,7 +1411,7 @@ internal fun rememberOvernightSummary(result: SearchResult): OvernightRowSummary
         result.isChargingStation,
         result.isFuelStation,
         result.osmDetails,
-        result.place.facts,
+        result.isNamedByOtherAmenity,
     ) {
         result.overnightSummary()
     }
