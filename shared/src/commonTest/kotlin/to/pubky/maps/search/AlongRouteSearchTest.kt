@@ -587,6 +587,109 @@ class AlongRouteSearchTest {
         }
 
     @Test
+    fun overnightAlongRouteOnVehicleChangedHidesRestAreaAndCarParkButKeepsNamedRoad() =
+        runTest {
+            var vehicleHeight: Double? = 1.8
+
+            fun place(
+                id: Long,
+                name: String,
+                lat: Double,
+                key: String,
+                value: String,
+                facts: Map<String, String>,
+            ) = OfflinePlace(
+                name = name,
+                osm = OsmId(OsmType.Way, id),
+                key = key,
+                value = value,
+                category = categoryOf(key, value, null),
+                point = GeoPoint(lat, 8.5405),
+                facts = facts,
+            )
+            val places =
+                listOf(
+                    place(21, "Raststätte Forch", 47.3731, "highway", "services", mapOf("motorhome" to "yes", "maxheight" to "2.0")),
+                    place(
+                        22,
+                        "Parkplatz Sihl",
+                        47.3736,
+                        "amenity",
+                        "parking;sanitary_dump_station",
+                        mapOf("amenity" to "parking;sanitary_dump_station", "motorhome" to "yes", "maxheight" to "2.0"),
+                    ),
+                    place(23, "Seestrasse", 47.3741, "highway", "secondary", mapOf("motorhome" to "yes", "maxheight" to "2.0")),
+                    place(24, "Stellplatz Limmat", 47.3746, "tourism", "caravan_site", mapOf("tourism" to "caravan_site")),
+                )
+            val fakeSearch =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ) = SourceAnswer.Answered(emptyList<PhotonPlace>(), "photon")
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ) = SourceAnswer.Answered(PinakesAnswer(emptyList()), "pinakes")
+
+                    override suspend fun overpassCorridor(
+                        category: SearchCategory,
+                        bands: List<CorridorBand>,
+                        box: GeoBox,
+                        centre: GeoPoint,
+                    ) = SourceAnswer.Answered(places, "overpass")
+                }
+            val controller =
+                AlongRouteController(
+                    sources =
+                        AlongRouteSearch(
+                            fakeSearch,
+                            io = StandardTestDispatcher(testScheduler),
+                            vehicleHeightMeters = { vehicleHeight },
+                        ),
+                    detourSeconds = { points -> points.map { 120.0 } },
+                    scope = this,
+                )
+
+            controller.pickTile(AlongRouteTile.Overnight, directions)
+            advanceUntilIdle()
+            assertEquals(
+                setOf("Raststätte Forch", "Parkplatz Sihl", "Seestrasse", "Stellplatz Limmat"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+            assertEquals(0, controller.state.value.hiddenTooShortCount)
+
+            vehicleHeight = 3.0
+            controller.onVehicleChanged()
+            advanceUntilIdle()
+            assertEquals(
+                setOf("Seestrasse", "Stellplatz Limmat"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+            assertEquals(2, controller.state.value.hiddenTooShortCount)
+
+            vehicleHeight = 1.8
+            controller.onVehicleChanged()
+            advanceUntilIdle()
+            assertEquals(
+                setOf("Raststätte Forch", "Parkplatz Sihl", "Seestrasse", "Stellplatz Limmat"),
+                controller.state.value.results
+                    .map { it.result.place.title }
+                    .toSet(),
+            )
+            assertEquals(0, controller.state.value.hiddenTooShortCount)
+        }
+
+    @Test
     fun routePointsAheadSkipsAlreadyPassedSegmentAndSamplesPolyline() {
         val ahead = routePointsAhead(route, directions.progress, mid)
         assertEquals(listOf(mid, end), ahead)

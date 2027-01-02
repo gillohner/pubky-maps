@@ -1483,6 +1483,133 @@ class SearchRankingTest {
     }
 
     @Test
+    fun overnightTagFilterVehicleSizeHidesLowSitesAndCarParksButKeepsNamedRoadsAndFuelStations() {
+        val tokyo = GeoPoint(35.681, 139.767)
+        val tokyoArea =
+            SearchArea(
+                tokyo,
+                zoom = 13.0,
+                halfDiagonalMeters = 3_000.0,
+                view = GeoBox(139.74, 35.66, 139.80, 139.79),
+            )
+        val lowSiteOsm = OsmId(OsmType.Node, 8101)
+        val lowCarParkOsm = OsmId(OsmType.Way, 8102)
+        val namedRoadOsm = OsmId(OsmType.Way, 8103)
+        val namedFuelOsm = OsmId(OsmType.Node, 8104)
+        val fitSiteOsm = OsmId(OsmType.Node, 8105)
+
+        val lowSite =
+            OfflinePlace(
+                name = "狭いキャンピング",
+                osm = lowSiteOsm,
+                key = "tourism",
+                value = "caravan_site",
+                category = "Caravan site",
+                point = GeoPoint(35.682, 139.767),
+                facts = mapOf("tourism" to "caravan_site", "maxheight" to "2.5"),
+            )
+        val lowCarPark =
+            OfflinePlace(
+                name = "低い駐車場",
+                osm = lowCarParkOsm,
+                key = "amenity",
+                value = "parking",
+                category = "Parking",
+                point = GeoPoint(35.683, 139.767),
+                facts = mapOf("amenity" to "parking", "motorhome" to "yes", "maxheight" to "2.1"),
+            )
+        val namedRoadPhoton =
+            photonPlace(
+                id = 8103,
+                name = "キャンプ通り",
+                lat = 35.684,
+                lon = 139.767,
+                rank = 0,
+                key = "highway",
+                value = "secondary",
+            ).copy(osm = namedRoadOsm)
+        val namedFuel =
+            OfflinePlace(
+                name = "キャンプ給油所",
+                osm = namedFuelOsm,
+                key = "amenity",
+                value = "fuel",
+                category = "Petrol station",
+                point = GeoPoint(35.685, 139.767),
+                facts = mapOf("amenity" to "fuel", "motorhome" to "designated", "maxheight" to "2.5"),
+            )
+        val fitSite =
+            OfflinePlace(
+                name = "広いオートキャンプ場",
+                osm = fitSiteOsm,
+                key = "tourism",
+                value = "caravan_site",
+                category = "Caravan site",
+                point = GeoPoint(35.686, 139.767),
+                facts = mapOf("tourism" to "caravan_site", "maxheight" to "3.5"),
+            )
+        val keptFacts =
+            mapOf(
+                namedRoadOsm to mapOf("motorhome" to "yes", "maxheight" to "2.0"),
+            )
+
+        val byTagChip =
+            SearchRanking.rankWithMeta(
+                query = "overnight",
+                area = tokyoArea,
+                photon = listOf(namedRoadPhoton),
+                pinakes = emptyList(),
+                offline = listOf(lowSite, lowCarPark, namedFuel, fitSite),
+                keptFacts = keptFacts,
+                filters = SearchFilters(tags = listOf("quiet")),
+                category = OVERNIGHT_CATEGORY,
+                vehicleHeightMeters = 3.2,
+            )
+        assertEquals(
+            setOf("キャンプ通り", "キャンプ給油所", "広いオートキャンプ場"),
+            byTagChip.results.map { it.place.title }.toSet(),
+        )
+        assertEquals(2, byTagChip.hiddenTooShortCount)
+        assertEquals(setOf(lowSiteOsm, lowCarParkOsm), byTagChip.hiddenTooShortOsmIds)
+
+        val byTagQuery =
+            SearchRanking.rankWithMeta(
+                query = "#quiet overnight",
+                area = tokyoArea,
+                photon = listOf(namedRoadPhoton),
+                pinakes = emptyList(),
+                offline = listOf(lowSite, lowCarPark, namedFuel, fitSite),
+                keptFacts = keptFacts,
+                category = OVERNIGHT_CATEGORY,
+                vehicleHeightMeters = 3.2,
+            )
+        assertEquals(
+            setOf("キャンプ通り", "キャンプ給油所", "広いオートキャンプ場"),
+            byTagQuery.results.map { it.place.title }.toSet(),
+        )
+        assertEquals(2, byTagQuery.hiddenTooShortCount)
+        assertEquals(setOf(lowSiteOsm, lowCarParkOsm), byTagQuery.hiddenTooShortOsmIds)
+
+        val withoutHeight =
+            SearchRanking.rankWithMeta(
+                query = "#quiet overnight",
+                area = tokyoArea,
+                photon = listOf(namedRoadPhoton),
+                pinakes = emptyList(),
+                offline = listOf(lowSite, lowCarPark, namedFuel, fitSite),
+                keptFacts = keptFacts,
+                category = OVERNIGHT_CATEGORY,
+                vehicleHeightMeters = null,
+            )
+        assertEquals(
+            setOf("狭いキャンピング", "低い駐車場", "キャンプ通り", "キャンプ給油所", "広いオートキャンプ場"),
+            withoutHeight.results.map { it.place.title }.toSet(),
+        )
+        assertEquals(0, withoutHeight.hiddenTooShortCount)
+        assertEquals(emptySet(), withoutHeight.hiddenTooShortOsmIds)
+    }
+
+    @Test
     fun pinakesAdmissionSplitsSemicolonTagsAndFactLists() {
         val berlinCentre = GeoPoint(52.5200, 13.4050)
         val berlinView = GeoBox(13.390, 52.510, 13.420, 52.530)
