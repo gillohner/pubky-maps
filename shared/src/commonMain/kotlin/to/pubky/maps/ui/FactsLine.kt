@@ -31,11 +31,12 @@ fun unbrokenFact(fact: String): String = fact.replace(' ', '\u00A0')
 fun numberedFact(fact: String): String = fact.replace(numberBeforeWord, "$1\u00A0")
 
 /**
- * [text] with a no-break space between a number and its unit (`"8.5 m"`, `"180 kW"`), so
- * facts joined elsewhere do not leave a number alone at a line's end while model names such as
- * `"Type 2"` keep their normal space.
+ * [text] with a no-break space between a number and its unit (`"8.5 m"`, `"180 kW"`, `"16 A"`,
+ * `"230 V"`, `"500 W"`, `"14.49 kr/L"`, `"1.85 CHF"`, `"5 min ago"`), so facts joined elsewhere do
+ * not leave a number alone at a line's end while model names (`"Type 2"`), dates (`"15 Nov"`), and
+ * clock phrases (`"2 a.m."`) keep their normal space.
  */
 fun keepUnitSpaces(text: String): String = text.replace(numberBeforeUnit, "$1\u00A0$2")
 
 private val numberBeforeWord = Regex("""(\d) """)
-private val numberBeforeUnit = Regex("""(\d) (km|m|mi|ft|yd|min|h|kW)\b""")
+private val numberBeforeUnit = Regex("""(\d) (km|m|mi|ft|yd|min|h|[kK][wW]|[AVW]|kr|[A-Z]{3})\b""")

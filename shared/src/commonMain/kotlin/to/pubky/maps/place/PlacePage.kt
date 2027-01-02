@@ -1589,9 +1589,11 @@ private fun FuelPricesSection(
         for (entry in ordered) {
             val isOld = entry.isOld(prices.meta, nowEpochSec)
             val priceText =
-                entry.formattedPrice(includeLiterUnit = true).let {
-                    if (prices.isCountryMax) "at most $it" else it
-                }
+                keepUnitSpaces(
+                    entry.formattedPrice(includeLiterUnit = true).let {
+                        if (prices.isCountryMax) "at most $it" else it
+                    },
+                )
             NoteWithAction(
                 modifier =
                     Modifier
@@ -1834,7 +1836,7 @@ private fun OsmDetailRows(
         }
         // "Motorhomes allowed · No caravans" is the search rows' text too, joined there.
         osm.motorhome?.let { DetailRow(AppIcons.RvHookup, keepFactSeparators(it)) }
-        osm.powerSupply?.let { DetailRow(AppIcons.Bolt, it) }
+        osm.powerSupply?.let { DetailRow(AppIcons.Bolt, keepUnitSpaces(it)) }
         osm.waterPoint?.let { DetailRow(AppIcons.WaterDrop, it) }
         osm.dumpStation?.let { DetailRow(AppIcons.Info, it) }
         osm.maxLengthText(currentDistanceUnit)?.let { DetailRow(AppIcons.Straighten, keepUnitSpaces(it)) }
@@ -1871,7 +1873,7 @@ private fun OsmDetailRows(
         osm.vegetarian?.let { DetailRow(AppIcons.Eco, it.text) }
         osm.level?.let { DetailRow(AppIcons.Floor, it) }
         osm.operator?.let { DetailRow(AppIcons.Business, "Run by $it") }
-        osm.fee?.let { DetailRow(AppIcons.Info, it) }
+        osm.fee?.let { DetailRow(AppIcons.Info, keepUnitSpaces(it)) }
         if (osm.payments.isNotEmpty()) DetailRow(AppIcons.Check, "Accepts " + osm.payments.joinToString(", "))
         if (osm.bitcoin.isNotEmpty()) DetailRow(AppIcons.Bolt, "Accepts " + osm.bitcoin.joinToString(", "))
     }
@@ -2994,7 +2996,7 @@ private fun PostCard(
                                     if (alwaysShowDate) {
                                         unbrokenFact(dateText(then.date))
                                     } else {
-                                        ageText(context.nowMillis, post.indexedAt, then.date)
+                                        keepUnitSpaces(ageText(context.nowMillis, post.indexedAt, then.date))
                                     }
                                 if (alwaysShowDate && isFollowed) "$dateLabel${FACT_SEPARATOR}Following" else dateLabel
                             }
@@ -3317,7 +3319,7 @@ private fun MangroveReviewCard(
                     )
                     val then = Instant.fromEpochMilliseconds(review.writtenAtMillis).toLocalDateTime(context.timeZone)
                     Text(
-                        ageText(context.nowMillis, review.writtenAtMillis, then.date),
+                        keepUnitSpaces(ageText(context.nowMillis, review.writtenAtMillis, then.date)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

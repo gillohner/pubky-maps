@@ -271,6 +271,7 @@ class SleptHereUiTest {
         compose.onNodeWithText("No overnight signs").assertIsDisplayed()
         // Regular post on a car park also shows its calendar date instead of "5 min ago".
         compose.onNodeWithText("31\u00A0Dec\u00A02026").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("5\u00A0min ago").fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodesWithText("5 min ago").fetchSemanticsNodes().isEmpty())
     }
 

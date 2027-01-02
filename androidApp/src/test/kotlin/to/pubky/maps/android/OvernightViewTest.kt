@@ -240,7 +240,7 @@ class OvernightViewTest {
         compose.onNodeWithContentDescription(OvernightFilter.Power.label).assertIsOff()
         compose.onNodeWithText("Wohnmobilstellplatz Donaubad").assertIsDisplayed()
         compose.onNodeWithText("4.6", substring = true).assertExists()
-        compose.onNodeWithText("15 EUR").assertExists()
+        compose.onNodeWithText("15\u00A0EUR").assertExists()
         compose.onNodeWithText("1 of 2").assertExists()
 
         // Tap 3: start Directions straight from the bottom card.
@@ -336,7 +336,7 @@ class OvernightViewTest {
             directionsBounds.left >= 0.dp && directionsBounds.right <= 412.dp && directionsBounds.bottom <= 915.dp,
         )
         compose.onNodeWithText("4.6", substring = true).assertExists()
-        compose.onNodeWithText("15 EUR").assertExists()
+        compose.onNodeWithText("15\u00A0EUR").assertExists()
         compose.onNodeWithText("1 of 2").assertExists()
     }
 

@@ -82,6 +82,7 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.keepFactSeparators
+import to.pubky.maps.ui.keepUnitSpaces
 import to.pubky.maps.ui.scrollEdgeFade
 import to.pubky.maps.write.FactsText
 import to.pubky.maps.write.OwnData
@@ -674,5 +675,5 @@ internal fun postAgeText(
 ): String? {
     if (atMillis <= 0L || nowMillis <= 0L) return null
     val then = Instant.fromEpochMilliseconds(atMillis).toLocalDateTime(timeZone)
-    return ageText(nowMillis, atMillis, then.date)
+    return keepUnitSpaces(ageText(nowMillis, atMillis, then.date))
 }

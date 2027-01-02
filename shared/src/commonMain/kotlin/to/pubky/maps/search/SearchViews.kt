@@ -1391,7 +1391,7 @@ private fun ResultRow(
                 now = now,
             )
         }
-        fuelSummary?.let { RowLine(keepFactSeparators(it)) }
+        fuelSummary?.let { RowLine(keepFactSeparators(keepUnitSpaces(it))) }
         detailSummary?.let { RowLine(keepFactSeparators(keepUnitSpaces(it))) }
         resultAddress(result)?.let { RowLine(it, maxLines = rowAddressMaxLines()) }
     }
@@ -1434,7 +1434,7 @@ internal fun OvernightSummaryLine(
     ) {
         summary.priceText?.let { price ->
             Text(
-                text = price,
+                text = keepUnitSpaces(price),
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,

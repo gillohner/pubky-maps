@@ -755,7 +755,7 @@ class YouPageTest {
 
         scrollTo("All posts")
         compose.onNodeWithText("Posts (2)").assertIsDisplayed()
-        compose.onNodeWithText("2 h ago").assertIsDisplayed()
+        compose.onNodeWithText("2\u00A0h ago").assertIsDisplayed()
         compose.onNodeWithText("15 Nov 2026").assertIsDisplayed()
         compose.onAllNodesWithText(EARLIER_POSTS_ON_PLACES_LINE, substring = true).assertCountEquals(0)
         compose.onNodeWithText(PLACE_POSTS_ONLY_LINE, substring = true).assertIsDisplayed()

@@ -813,7 +813,7 @@ internal fun OvernightSpotCard(
                                     )
                                 }
                             }
-                            val priceOrKind = summary?.priceText ?: place.category
+                            val priceOrKind = summary?.priceText?.let(::keepUnitSpaces) ?: place.category
                             if (priceOrKind != null) {
                                 Text(
                                     text = priceOrKind,

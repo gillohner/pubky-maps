@@ -88,6 +88,7 @@ import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.isAppDark
 import to.pubky.maps.ui.keepFactSeparators
+import to.pubky.maps.ui.keepUnitSpaces
 import to.pubky.maps.ui.scrollEdgeFade
 import to.pubky.maps.ui.successColor
 
@@ -476,7 +477,7 @@ private fun AlongRoutePickedCard(
                     }
                     append("${fuelEntry.grade.label}$FACT_SEPARATOR")
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                        append(fuelEntry.formattedPrice(includeLiterUnit = true))
+                        append(keepUnitSpaces(fuelEntry.formattedPrice(includeLiterUnit = true)))
                     }
                     if (fuelStale) {
                         withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) {
@@ -704,7 +705,7 @@ private fun AlongRouteResultRow(
                                         append("${entry.grade.label} ")
                                     }
                                     withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                                        append(entry.formattedPrice(includeLiterUnit = false))
+                                        append(keepUnitSpaces(entry.formattedPrice(includeLiterUnit = false)))
                                     }
                                     if (fuelStale) {
                                         withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) {

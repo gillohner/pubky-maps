@@ -637,7 +637,8 @@ planning fades out under them; when it ends they slide out again and route plann
   button.
 - Each row stays to two lines: name (falling back to brand, operator, or category when unnamed) and
   single fuel price when known (naming the fallback grade when a station lacks the active grade,
-  with `(Old)` when stale; stale prices leave the map pins within a minute), above `On route · <distance>` / `+N min · <distance>` and
+  with `(Old)` when stale and keeping currency prices such as `"14.49 kr"` / `"300.9 ISK"` on rows
+  and `"300.9 ISK/L"` on the confirmation card with their unit at large fonts; stale prices leave the map pins within a minute), above `On route · <distance>` / `+N min · <distance>` and
   `Closed` or `Open 24 hours` only when it matters (plus live availability and `Old` for Dutch
   **Charging** stops; **Overnight** rows and confirmation cards also keep their price/amenity line), with no category word, full fuels list, payment cards, address, dividers,
   or search field. Stations behind the current position are excluded (as soon as your position is known), and stations on the opposite
