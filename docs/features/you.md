@@ -50,7 +50,7 @@ Sections appear in this order:
    cached collections, posts and ratings kept until a full scan completes, cached on the phone in
    `account-cache.db` with per-photo alt text so they show offline and at start, and merged by
    post address with waiting and just-sent writes; when Settings → Experimental → **Typed posts**
-   is on, your own payments, conditions, facts and finds from the homeserver index
+   is on, your own payments, conditions, hazards, facts and finds from the homeserver index
    `typed-posts.json` and this session also appear, each sent one with **Delete** unless your
    sign-in is known not to allow typed posts, which a line above the posts (here and on **Posts**)
    then says, as the place page does: "Your sign-in does not allow typed posts: sign in again in Settings → Experimental to
@@ -76,7 +76,7 @@ Sections appear in this order:
    (or **See all `N` posts** past 3) opens **Posts** (re-scanning on open only when the earlier
    scan is not yet complete), which shows each post in a borderless list with its photo grid,
    opens its place or remote photos on tap, offers **Retry** when waiting offline or busy, and shows
-   kind filter chips (**All**, **Posts**, **Ratings**, **Payments**, **Conditions**, **Facts**,
+   kind filter chips (**All**, **Posts**, **Ratings**, **Payments**, **Conditions**, **Hazards**, **Facts**,
    **Finds**) whenever two or more kinds are present, fading out over the last 32 dp at a side
    while more chips lie past that side (a chip that keyboard focus moves to scrolls in
    clear of the fade); pending posts wrap their `Not sent yet` status

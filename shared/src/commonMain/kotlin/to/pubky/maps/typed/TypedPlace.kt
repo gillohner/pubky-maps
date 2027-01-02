@@ -3,6 +3,7 @@ package to.pubky.maps.typed
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.HazardKind
 import to.pubky.maps.write.OwnPostTag
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.TypedDraft
@@ -20,6 +21,10 @@ fun TypedDraft.toContent(at: Long): TypedContent =
 
         is TypedDraft.Condition -> {
             TypedContent.Condition(about, state, note, at + conditionLifetimeDays(about) * DAY_MS)
+        }
+
+        is TypedDraft.Hazard -> {
+            TypedContent.Hazard(type, heading, note, at + type.defaultLifetimeMillis)
         }
 
         is TypedDraft.Rating -> {
@@ -92,6 +97,8 @@ fun typedPlaceUi(
     ownKnown: Boolean = ownPostTags != null,
     removedPostTags: Set<Pair<String, String>> = emptySet(),
     onConfirmCondition: ((postUri: String, label: String, currentMine: Set<String>) -> Unit)? = null,
+    allowSpeedCameraHazards: Boolean = false,
+    allowPoliceHazards: Boolean = false,
     onDelete: (uri: String) -> Unit,
 ): TypedPlaceUi {
     val fromNexus = nexus?.takeIf { state -> state.links.any { normalize(it) in links } }
@@ -115,6 +122,8 @@ fun typedPlaceUi(
                 removedPostTags = removedPostTags,
                 follows = follows,
                 viewer = viewer,
+                allowSpeedCameraHazards = allowSpeedCameraHazards,
+                allowPoliceHazards = allowPoliceHazards,
             ),
         mine = if (viewer == null) emptyList() else posts.filter { it.author == viewer },
         loading = fromNexus?.loading == true,
@@ -159,6 +168,39 @@ fun conditionDots(
             ConditionDot(place, point, condition.about, condition.state)
         }
 
+/** An active (non-expired) hazard on the map, at the place where it was reported. */
+data class HazardDot(
+    val place: String,
+    val point: GeoPoint,
+    val type: HazardKind,
+)
+
+/**
+ * The map's hazard dots: non-expired hazards from the app index and the user's own sent ones,
+ * respecting [allowSpeedCameras] and [allowPolice] from Settings → Local rules for other people's.
+ */
+fun hazardDots(
+    posts: List<TypedPostView>,
+    now: Long,
+    points: Map<String, GeoPoint>,
+    allowSpeedCameras: Boolean = false,
+    allowPolice: Boolean = false,
+    viewer: String? = null,
+    normalize: (String) -> String,
+): List<HazardDot> =
+    posts
+        .sortedByDescending { it.createdAt }
+        .mapNotNull { post -> (post.content as? TypedContent.Hazard)?.let { post to it } }
+        // The switches govern other people's reports: the user's own ([viewer]'s) stay on the map.
+        .filter { (post, hazard) ->
+            hazard.expiresAt > now && (post.author == viewer || hazard.type.isAllowed(allowSpeedCameras, allowPolice))
+        }.distinctBy { (post, _) -> normalize(post.parent) }
+        .mapNotNull { (post, hazard) ->
+            val place = normalize(post.parent)
+            val point = post.point ?: points[place] ?: return@mapNotNull null
+            HazardDot(place, point, hazard.type)
+        }
+
 /** One line saying what a typed post says, as the user's own rows say it. */
 fun TypedContent.toDraftSummary(): String =
     when (this) {
@@ -168,6 +210,10 @@ fun TypedContent.toDraftSummary(): String =
 
         is TypedContent.Condition -> {
             TypedDraft.Condition(about, state, note)
+        }
+
+        is TypedContent.Hazard -> {
+            TypedDraft.Hazard(type, heading, note)
         }
 
         is TypedContent.Rating -> {

@@ -211,6 +211,9 @@ object MapColors {
     val EmissionZoneCheck = WheelchairLimited
     val EmissionZoneAllowed = WheelchairYes
 
+    /** Active hazard typed-post markers on the map (amber warning dot, distinct from Condition green/red). */
+    val HazardDot = Color(0xFFEF6C00)
+
     /**
      * The little maps of the Layers panel's map types, drawn by the app (no screenshot of a map):
      * land, water, a park and roads for Default; shaded hills for Terrain; fields and forest for

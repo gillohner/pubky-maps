@@ -12,6 +12,7 @@ import to.pubky.maps.account.mapped
 import to.pubky.maps.config.Service
 import to.pubky.maps.core.ConditionState
 import to.pubky.maps.core.CoreException
+import to.pubky.maps.core.HazardType
 import to.pubky.maps.core.PaymentMethod
 import to.pubky.maps.core.PubkyMapsCore
 import to.pubky.maps.core.TypedPlace
@@ -20,6 +21,7 @@ import to.pubky.maps.core.TypedPostContent
 import to.pubky.maps.core.normalizePlaceUri
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.HazardKind
 import to.pubky.maps.write.PaidHow
 import java.io.File
 
@@ -71,6 +73,15 @@ internal fun TypedPost.toView(): TypedPostView {
                     TypedContent.Condition(c.about, c.state.toApp(), c.note, c.expiresAtMs)
                 }
 
+                is TypedPostContent.Hazard -> {
+                    TypedContent.Hazard(
+                        type = c.hazardType.toApp(),
+                        heading = c.heading?.toInt(),
+                        note = c.note,
+                        expiresAt = c.expiresAtMs,
+                    )
+                }
+
                 is TypedPostContent.Rating -> {
                     TypedContent.Rating(c.rating.toInt(), c.text)
                 }
@@ -111,6 +122,21 @@ private fun ConditionState.toApp(): ConditionIs =
         ConditionState.MUDDY -> ConditionIs.Muddy
         ConditionState.ICY -> ConditionIs.Icy
         ConditionState.SNOW -> ConditionIs.Snow
+    }
+
+private fun HazardType.toApp(): HazardKind =
+    when (this) {
+        HazardType.ACCIDENT -> HazardKind.Accident
+        HazardType.CLOSURE -> HazardKind.Closure
+        HazardType.ROADWORKS -> HazardKind.Roadworks
+        HazardType.OBSTACLE -> HazardKind.Obstacle
+        HazardType.CONGESTION -> HazardKind.Congestion
+        HazardType.ICE -> HazardKind.Ice
+        HazardType.FLOODING -> HazardKind.Flooding
+        HazardType.POOR_VISIBILITY -> HazardKind.PoorVisibility
+        HazardType.POLICE -> HazardKind.Police
+        HazardType.SPEED_CAMERA -> HazardKind.SpeedCamera
+        HazardType.OTHER -> HazardKind.Other
     }
 
 /**

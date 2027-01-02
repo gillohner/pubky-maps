@@ -233,8 +233,8 @@ language(s) of the country in view (using OpenStreetMap iD preset translations a
 language boundaries), beside English extra words such as "ATM" and "toilet". It queries Overpass
 and downloaded offline areas/regions by OpenStreetMap tag in addition to Pinakes (`category=<key>/<value>`),
 Photon, and the base map's tiles, and marks every place of that kind in view beyond the list's pins.
-A downloaded region also finds a place by any value of a `;` list (`restaurant;cafe` is a café and a
-restaurant); Overpass and downloaded areas find only a place whose tag is that value alone.
+Downloaded regions and downloaded areas also find a place by any value of a `;` list (`restaurant;cafe`
+is a café and a restaurant); Overpass finds only a place whose tag is that value alone.
 
 - Places of that kind in view come first, then the nearest nearby places (`85%` distance + `15%`
   Pubky collections); Overpass queries from the map's centre outward (300 m, 1 km, then the box)
@@ -337,8 +337,8 @@ restaurant); Overpass and downloaded areas find only a place whose tag is that v
   `amenity` is a `;` list such as `caravan_site;camp_site`, where category labels take the first
   tag, **No campsites** excludes any site carrying `camp_site`, client-side category matching, tag
   admission rules (including Pinakes admission and `;`-delimited fact values) and Overpass CSV
-  parsing evaluate every value in the list, while Overpass, downloaded areas and map-tile tag
-  queries ask for exact single tag values (a downloaded region finds every value), and the Motorhomes map layer prioritizes caravan sites over campsites), show price or `"Free"` and
+  parsing evaluate every value in the list, as do downloaded regions and areas, while Overpass and
+  map-tile tag queries ask for exact single tag values, and the Motorhomes map layer prioritizes caravan sites over campsites), show price or `"Free"` and
   small power, water and dump icons on the first line where known (short prices inline, long tariffs
   shown as `"Paid"` while the full text stays on the place page), and hide overnight/camping
   sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**, or
@@ -389,7 +389,9 @@ restaurant); Overpass and downloaded areas find only a place whose tag is that v
   muted status line above the card when Pubky places, map places, or offline search sources leave
   results incomplete. Tapping the card opens its place page, and tapping a pin or swiping cards
   focuses that spot and moves the map to keep it in view (unlike **Search this area**, filter
-  changes, slower source updates, or closing **Add a spot**).
+  changes, slower source updates, or closing **Add a spot**); once a first card is shown, it stays
+  in view while slower sources add nearer spots ahead of it, until you swipe, tap a pin, filter it
+  out, or run another search.
   A name with a word too wide for the room beside the photo (such as "Wohnmobilstellplatz" at a
   large font), or a name that would need more than the card's two lines there (three at a large
   font), goes above the photo on the card's whole width, where it has more room; the same name goes
@@ -435,8 +437,8 @@ restaurant); Overpass and downloaded areas find only a place whose tag is that v
   so a slow Nexus holds none of them back: the rows, tag chips, map framing and offline answer come
   as they do without spots. While the spots are read the list still counts as searching, so a view
   with no campsite says "nothing found" only once they are in; the search waits for them at most
-  8 seconds, and spots that cannot be read add no line of their own. A card you chose in the
-  Overnight view stays when a spot comes in. A stay spot says nothing of
+  8 seconds, and spots that cannot be read add no line of their own. A card you chose or the first
+  card already shown in the Overnight view stays when a spot comes in. A stay spot says nothing of
   fees, services or hours, so **Free**, **Power** and the other filters except **No campsites**
   leave it out: with one of them on no spot is asked, and taking the last such filter off asks
   for them then.

@@ -2,6 +2,7 @@ package to.pubky.maps.typed
 
 import to.pubky.maps.place.ViewTag
 import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.HazardKind
 import to.pubky.maps.write.OwnPostTag
 import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.TypedKind
@@ -66,15 +67,29 @@ data class FoundLine(
     val finds: Int,
 )
 
+/** One active (non-expired) hazard reported here. */
+data class HazardLine(
+    val type: HazardKind,
+    val heading: Int?,
+    val note: String?,
+    /** When it was posted, epoch ms. */
+    val at: Long,
+    val expiresAt: Long,
+    val postUri: String = "",
+)
+
 /** A place's typed posts as its page shows them, grouped by kind. */
 data class TypedSummary(
     val conditions: List<ConditionLine> = emptyList(),
+    val hazards: List<HazardLine> = emptyList(),
     val paid: PaidLine? = null,
     val rating: RatingLine? = null,
     val facts: FactsLine? = null,
     val found: List<FoundLine> = emptyList(),
 ) {
-    val isEmpty: Boolean get() = conditions.isEmpty() && paid == null && rating == null && facts == null && found.isEmpty()
+    val isEmpty: Boolean get() =
+        conditions.isEmpty() && hazards.isEmpty() && paid == null && rating == null && facts == null &&
+            found.isEmpty()
 }
 
 /**
@@ -97,6 +112,8 @@ fun summarize(
     removedPostTags: Set<Pair<String, String>> = emptySet(),
     follows: Set<String> = emptySet(),
     viewer: String? = null,
+    allowSpeedCameraHazards: Boolean = false,
+    allowPoliceHazards: Boolean = false,
 ): TypedSummary {
     val newest = posts.sortedByDescending { it.createdAt }
     val conditions =
@@ -127,6 +144,22 @@ fun summarize(
                     confirmations = confirmations,
                 )
             }.sortedWith(compareByDescending<ConditionLine> { it.current }.thenByDescending { it.at })
+    val hazards =
+        newest
+            .mapNotNull { post -> (post.content as? TypedContent.Hazard)?.let { post to it } }
+            // The switches govern other people's reports: the user's own stay in view.
+            .filter { (post, h) ->
+                h.expiresAt > now && (post.author == viewer || h.type.isAllowed(allowSpeedCameraHazards, allowPoliceHazards))
+            }.map { (post, h) ->
+                HazardLine(
+                    type = h.type,
+                    heading = h.heading,
+                    note = h.note,
+                    at = post.createdAt,
+                    expiresAt = h.expiresAt,
+                    postUri = post.uri,
+                )
+            }
     val paidPosts = newest.mapNotNull { it.content as? TypedContent.Paid }
     val paid =
         paidPosts.maxByOrNull { it.at }?.let { latest ->
@@ -186,5 +219,5 @@ fun summarize(
                     finds = finds.size,
                 )
             }
-    return TypedSummary(conditions, paid, rating, facts, found)
+    return TypedSummary(conditions, hazards, paid, rating, facts, found)
 }

@@ -42,6 +42,7 @@ import to.pubky.maps.routing.AlongRouteTilesSheet
 import to.pubky.maps.routing.CameraWarningStrip
 import to.pubky.maps.routing.GuidanceBanner
 import to.pubky.maps.routing.GuidanceBar
+import to.pubky.maps.routing.GuidanceHazardCard
 import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceStopsCard
 import to.pubky.maps.routing.GuidanceUi
@@ -58,7 +59,8 @@ import to.pubky.maps.ui.sidePanelWidth
  * The map while a route guides the user, as Google Maps' and CoMaps' navigation: the next step's
  * banner on top ([notice], the one notice guidance has, under it), the time left and **End** in a bar at
  * the bottom, and over the bar the credits chip at the start and the round buttons at the end: the
- * voice's switch where the phone can speak, and over it **Re-centre** once the user moved the map.
+ * voice's switch where the phone can speak, and over it **Re-centre** once the user moved the map
+ * and, on top, **Report hazard** where reports can be posted; its card takes the bar's place.
  * No search bar, Layers or compass; nothing fades while the user looks around. On a wide screen the
  * banner and the bar keep the side panel's width at the start, so the map ahead of the user stays in
  * view, with the credits beside the bar and the buttons at the screen's end.
@@ -158,6 +160,12 @@ fun GuidanceOverlay(
                 }
                 val buttons: @Composable () -> Unit = {
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(MapButtonGap)) {
+                        // On top of the column, far from End, which stops guidance without asking.
+                        if (!searchOpen) {
+                            ui.onReportHazard?.let { report ->
+                                MapButton(icon = AppIcons.Warning, contentDescription = "Report hazard", onClick = report)
+                            }
+                        }
                         AnimatedVisibility(
                             visible = showRecenter,
                             enter = scaleIn(Motion.spatialFast(), initialScale = 0.8f) + fadeIn(Motion.effects()),
@@ -166,7 +174,8 @@ fun GuidanceOverlay(
                             MapButton(icon = AppIcons.Navigation, contentDescription = "Re-centre", onClick = ui.onRecenter, filled = true)
                         }
                         ui.voice?.let { VoiceSwitch(it, ui.onVoiceChange) }
-                        if (!searchOpen) {
+                        // Not while the report card is open: search would hide the banner and take the bar's place.
+                        if (!searchOpen && ui.reportHazard == null) {
                             ui.onSearchAlongRoute?.let { openSearch ->
                                 MapButton(icon = AppIcons.Search, contentDescription = "Search along route", onClick = openSearch)
                             }
@@ -177,7 +186,7 @@ fun GuidanceOverlay(
                 AlongRouteResultsBottomLayout(
                     wide = wide,
                     aboveCard = {
-                        if (!searchOpen && !sideOverlayAtTopEnd) {
+                        if (!searchOpen && !sideOverlayAtTopEnd && ui.reportHazard == null) {
                             ui.guidedPlace?.let { place ->
                                 GuidedPlaceCard(
                                     place,
@@ -187,7 +196,14 @@ fun GuidanceOverlay(
                         }
                     },
                     primaryBottom = {
-                        if (activeResultsUi != null) {
+                        val report = ui.reportHazard?.takeIf { guiding }
+                        if (report != null) {
+                            // In the bar's place: the next turn's banner and the voice's switch stay in view.
+                            GuidanceHazardCard(
+                                ui = report,
+                                modifier = (if (wide) width else Modifier).heightIn(max = resultsSheetMaxHeight),
+                            )
+                        } else if (activeResultsUi != null) {
                             AlongRouteResultsSheet(
                                 ui = activeResultsUi,
                                 maxListHeight = resultsListMaxHeight,

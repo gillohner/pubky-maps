@@ -303,6 +303,37 @@ OTHER = SETTINGS
 status, stdout, stderr, dumps, taps, sleeps = run([anr("Pixel Launcher"), OTHER, SERVERS, LIST], TAP_TO)
 expect((status, stdout, taps) == (0, ADD, [ROW, WAIT_CENTRE, ROW]), f"tap_to, no row after the dialog: {(status, stdout, taps)}; {stderr}")
 
+# wait_settled: waits until two consecutive dumps 1 s apart have identical bounds for the label.
+MOVING_A = SERVERS.replace("[42,700][500,760]", "[42,1000][500,1060]")
+MOVING_B = SERVERS.replace("[42,700][500,760]", "[42,1200][500,1260]")
+WAIT_SETTLED = 'wait_settled "Map style, light" 10'
+
+# Already settled: two dumps 1 s apart with matching bounds return its centre.
+status, stdout, stderr, dumps, taps, sleeps = run([SERVERS, SERVERS], WAIT_SETTLED)
+expect((status, stdout, dumps, sleeps) == (0, ROW, 2, ["1"]),
+       f"wait_settled already settled: {(status, stdout, dumps, sleeps)}; {stderr}")
+
+# Still moving, then disappears, then settles at a new location: keeps polling until two match.
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [MOVING_A, MOVING_B, "", SERVERS, SERVERS], WAIT_SETTLED)
+expect((status, stdout, dumps, sleeps) == (0, ROW, 5, ["1", "1", "1", "1"]),
+       f"wait_settled moving then settled: {(status, stdout, dumps, sleeps)}; {stderr}")
+
+# Never settles before timeout: fails cleanly.
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [SERVERS, MOVING_A, SERVERS, MOVING_A], 'wait_settled "Map style, light" 3')
+expect(status != 0 and stdout == "" and 2 <= dumps <= 3,
+       f"wait_settled never settled: {(status, stdout, dumps, sleeps)}; {stderr}")
+
+# Another app's ANR dialog is dismissed and wait_settled still settles; ours fails on the first read.
+status, stdout, stderr, dumps, taps, sleeps = run(
+    [anr("Pixel Launcher"), MOVING_A, SERVERS, SERVERS], WAIT_SETTLED)
+expect((status, stdout, dumps, taps) == (0, ROW, 4, [WAIT_CENTRE]),
+       f"wait_settled through another app's ANR: {(status, stdout, dumps, taps)}; {stderr}")
+status, stdout, stderr, dumps, taps, sleeps = run([anr("Pubky Maps"), SERVERS], WAIT_SETTLED)
+expect((status, stdout, dumps, taps) == (1, "", 1, []) and "::error::Pubky Maps is not responding (ANR)" in stderr,
+       f"wait_settled on our own ANR: {(status, stdout, dumps, taps, stderr)}")
+
 # This app's own dialog after the tap stops the script there.
 status, stdout, stderr, dumps, taps, sleeps = run([anr("Pubky Maps"), LIST], TAP_TO + ' > /dev/null || echo "went on"')
 expect((status, stdout, taps) == (1, "", [ROW]), f"tap_to on our own ANR: {(status, stdout, taps)}, not a stop after the tap")
@@ -615,7 +646,7 @@ def scan_dump_reads(named_texts, wrappers_by_script=None):
 script_texts = [(script.name, script.read_text()) for script in sorted(LIB.parent.glob("*.sh"))]
 wrappers_by_script = find_dump_wrappers(script_texts)
 wrappers = sorted({w for ws in wrappers_by_script.values() for w in ws}, key=len, reverse=True)
-for required in ("wait_for", "wait_gone", "scroll_to", "wait_ready", "wait_for_start", "tap_to"):
+for required in ("wait_for", "wait_gone", "wait_settled", "scroll_to", "wait_ready", "wait_for_start", "tap_to"):
     expect(required in wrappers_by_script["emulator-lib.sh"] or any(required in ws for ws in wrappers_by_script.values()),
            f"find_dump_wrappers missed {required}: {wrappers_by_script}")
 failures.extend(scan_dump_reads(script_texts, wrappers_by_script))

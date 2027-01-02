@@ -275,7 +275,7 @@ class PlaceRefRestorationTest {
                 ?.place,
         )
         compose.onNodeWithText("19:00–22:00", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("4× Type 2 22 kW", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("4× Type 2 22\u00A0kW", substring = true).performScrollTo().assertIsDisplayed()
 
         // Same-process activity recreation (rotation): the retained PlacePageController stays and
         // PlacePageController.open must keep event, facts, and askedPlugs instead of overwriting them.
@@ -288,7 +288,7 @@ class PlaceRefRestorationTest {
                 ?.place,
         )
         compose.onNodeWithText("19:00–22:00", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("4× Type 2 22 kW", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("4× Type 2 22\u00A0kW", substring = true).performScrollTo().assertIsDisplayed()
 
         // Fresh process recreation: a brand-new PlacePageController still receives all saved fields.
         activeServices = newPlaceServices()
@@ -306,6 +306,6 @@ class PlaceRefRestorationTest {
                 ?.place,
         )
         compose.onNodeWithText("19:00–22:00", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("4× Type 2 22 kW", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("4× Type 2 22\u00A0kW", substring = true).performScrollTo().assertIsDisplayed()
     }
 }

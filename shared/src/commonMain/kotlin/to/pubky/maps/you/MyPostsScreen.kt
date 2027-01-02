@@ -104,6 +104,7 @@ enum class PostsFilter(
     Ratings("Ratings"),
     Payments("Payments"),
     Conditions("Conditions"),
+    Hazards("Hazards"),
     Facts("Facts"),
     Finds("Finds"),
     ;
@@ -115,6 +116,7 @@ enum class PostsFilter(
             Ratings -> item.typedKind == TypedKind.Rating
             Payments -> item.typedKind == TypedKind.Paid
             Conditions -> item.typedKind == TypedKind.Condition
+            Hazards -> item.typedKind == TypedKind.Hazard
             Facts -> item.typedKind == TypedKind.Facts
             Finds -> item.typedKind == TypedKind.Found
         }

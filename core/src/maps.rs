@@ -12,9 +12,9 @@ use std::sync::Arc;
 use pubky::SessionStorage;
 use pubky_maps_specs::places::{OsmObject, is_geo_uri, parse_osm_url};
 use pubky_maps_specs::{
-    ConditionState as SpecConditionState, MapsPost, MapsPostExt, MapsPostKind,
-    PaymentMethod as SpecPaymentMethod, RouteActivity as SpecRouteActivity, RouteContent,
-    RouteWaypoint, coarse_geo_uri, decode_polyline5, default_condition_lifetime_days,
+    ConditionState as SpecConditionState, HazardType as SpecHazardType, MapsPost, MapsPostExt,
+    MapsPostKind, PaymentMethod as SpecPaymentMethod, RouteActivity as SpecRouteActivity,
+    RouteContent, RouteWaypoint, coarse_geo_uri, decode_polyline5, default_condition_lifetime_days,
     encode_polyline5, exact_geo_uri, read_version as read_maps_version,
 };
 use pubky_social_specs::traits::Validatable;
@@ -88,9 +88,26 @@ fn grants_dir_write(capabilities: &[String], dir: &str) -> bool {
 pub enum TypedPostKind {
     Payment,
     Condition,
+    Hazard,
     Found,
     Facts,
     Rating,
+}
+
+/// Kind of temporary road or cycleway hazard reported in a `hazard` post.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum HazardType {
+    Accident,
+    Closure,
+    Roadworks,
+    Obstacle,
+    Congestion,
+    Ice,
+    Flooding,
+    PoorVisibility,
+    Police,
+    SpeedCamera,
+    Other,
 }
 
 /// How someone paid (or tried to pay) with Bitcoin.
@@ -143,6 +160,13 @@ pub enum TypedPostDraft {
         note: Option<String>,
         expires_at_ms: Option<i64>,
     },
+    /// `heading`: optional travel direction in degrees (`0..=359`). `expires_at_ms`: `None` = default lifetime.
+    Hazard {
+        hazard_type: HazardType,
+        heading: Option<u16>,
+        note: Option<String>,
+        expires_at_ms: Option<i64>,
+    },
     Found {
         scientific_name: String,
         vernacular_name: Option<String>,
@@ -184,6 +208,12 @@ pub enum TypedPostContent {
     Condition {
         about: String,
         state: ConditionState,
+        note: Option<String>,
+        expires_at_ms: i64,
+    },
+    Hazard {
+        hazard_type: HazardType,
+        heading: Option<u16>,
         note: Option<String>,
         expires_at_ms: i64,
     },
@@ -237,6 +267,23 @@ pub struct TypedPostScan {
 pub fn condition_default_lifetime_ms(about: String) -> i64 {
     let trimmed = frozen_trim(&about);
     default_condition_lifetime_days(trimmed) * 86_400_000
+}
+
+/// How long a hazard of `hazard_type` stays active when the user does not choose, in ms.
+#[uniffi::export]
+pub fn hazard_default_lifetime_ms(hazard_type: HazardType) -> i64 {
+    const HOUR_MS: i64 = 3_600_000;
+    const DAY_MS: i64 = 24 * HOUR_MS;
+    match hazard_type {
+        HazardType::Congestion => HOUR_MS,
+        HazardType::Police => 2 * HOUR_MS,
+        HazardType::Accident
+        | HazardType::Obstacle
+        | HazardType::PoorVisibility
+        | HazardType::SpeedCamera => 4 * HOUR_MS,
+        HazardType::Ice | HazardType::Flooding | HazardType::Other => DAY_MS,
+        HazardType::Closure | HazardType::Roadworks => 7 * DAY_MS,
+    }
 }
 
 /// The place link a `found` post at `spot` gets, for the place `place`: the place's own link,
@@ -556,6 +603,29 @@ fn maps_post_of(place: String, draft: TypedPostDraft) -> Result<MapsPost, CoreEr
                 Vec::new(),
             )
         }
+        TypedPostDraft::Hazard {
+            hazard_type,
+            heading,
+            note,
+            expires_at_ms,
+        } => {
+            let expires_at = match expires_at_ms {
+                Some(ms) => ms.saturating_mul(1000),
+                None => {
+                    let ms = hazard_default_lifetime_ms(hazard_type);
+                    mint_timestamp_micros().saturating_add(ms.saturating_mul(1000))
+                }
+            };
+            MapsPost::new_hazard(
+                normalize_place_uri(place)?,
+                spec_hazard_type(hazard_type),
+                heading.map(i64::from),
+                expires_at,
+                note,
+                None,
+                Vec::new(),
+            )
+        }
         TypedPostDraft::Found {
             scientific_name,
             vernacular_name,
@@ -595,6 +665,39 @@ fn spec_condition_state(state: ConditionState) -> SpecConditionState {
         ConditionState::Muddy => SpecConditionState::Muddy,
         ConditionState::Icy => SpecConditionState::Icy,
         ConditionState::Snow => SpecConditionState::Snow,
+    }
+}
+
+fn spec_hazard_type(hazard_type: HazardType) -> SpecHazardType {
+    match hazard_type {
+        HazardType::Accident => SpecHazardType::Accident,
+        HazardType::Closure => SpecHazardType::Closure,
+        HazardType::Roadworks => SpecHazardType::Roadworks,
+        HazardType::Obstacle => SpecHazardType::Obstacle,
+        HazardType::Congestion => SpecHazardType::Congestion,
+        HazardType::Ice => SpecHazardType::Ice,
+        HazardType::Flooding => SpecHazardType::Flooding,
+        HazardType::PoorVisibility => SpecHazardType::PoorVisibility,
+        HazardType::Police => SpecHazardType::Police,
+        HazardType::SpeedCamera => SpecHazardType::SpeedCamera,
+        HazardType::Other => SpecHazardType::Other,
+    }
+}
+
+fn app_hazard_type(hazard_type: &SpecHazardType) -> Option<HazardType> {
+    match hazard_type {
+        SpecHazardType::Accident => Some(HazardType::Accident),
+        SpecHazardType::Closure => Some(HazardType::Closure),
+        SpecHazardType::Roadworks => Some(HazardType::Roadworks),
+        SpecHazardType::Obstacle => Some(HazardType::Obstacle),
+        SpecHazardType::Congestion => Some(HazardType::Congestion),
+        SpecHazardType::Ice => Some(HazardType::Ice),
+        SpecHazardType::Flooding => Some(HazardType::Flooding),
+        SpecHazardType::PoorVisibility => Some(HazardType::PoorVisibility),
+        SpecHazardType::Police => Some(HazardType::Police),
+        SpecHazardType::SpeedCamera => Some(HazardType::SpeedCamera),
+        SpecHazardType::Other => Some(HazardType::Other),
+        SpecHazardType::Unknown(_) => None,
     }
 }
 
@@ -658,7 +761,21 @@ fn maps_content_of(post: &MapsPost, created_micros: i64) -> Result<TypedPostCont
                 note: doc.note,
             })
         }
-        MapsPostKind::Hazard | MapsPostKind::Route | MapsPostKind::Unknown(_) => Err(unknown()),
+        MapsPostKind::Hazard => {
+            let doc = post.as_hazard().ok_or_else(unknown)?;
+            let hazard_type = app_hazard_type(&doc.hazard_type).ok_or_else(unknown)?;
+            let heading = match doc.heading {
+                Some(h) => Some(u16::try_from(h).map_err(|_| unknown())?),
+                None => None,
+            };
+            Ok(TypedPostContent::Hazard {
+                hazard_type,
+                heading,
+                note: doc.note,
+                expires_at_ms: doc.expires_at / 1000,
+            })
+        }
+        MapsPostKind::Route | MapsPostKind::Unknown(_) => Err(unknown()),
     }
 }
 

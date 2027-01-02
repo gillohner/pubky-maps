@@ -1879,9 +1879,9 @@ class ChargerAndFuelUiTest {
         }
 
         compose.onNodeWithText("Live availability").assertIsDisplayed()
-        compose.onNodeWithText("CCS 180 kW").assertIsDisplayed()
+        compose.onNodeWithText("CCS 180\u00A0kW").assertIsDisplayed()
         compose.onNodeWithText("1 of 2 available").assertIsDisplayed()
-        compose.onNodeWithText("Type 2 22.1 kW").assertIsDisplayed()
+        compose.onNodeWithText("Type 2 22.1\u00A0kW").assertIsDisplayed()
         compose.onNodeWithText("2 of 4 available").assertIsDisplayed()
         compose.onNode(hasText("Checked 15:36", substring = true)).assertIsDisplayed()
         compose.onNodeWithText("Plug not known").assertDoesNotExist()
@@ -2568,15 +2568,15 @@ class ChargerAndFuelUiTest {
                     ),
             )
         val normalExpectedBolt = expectedBolt()
-        val normalPlug = compose.onNodeWithText("CCS 180 kW", useUnmergedTree = true)
+        val normalPlug = compose.onNodeWithText("CCS 180\u00A0kW", useUnmergedTree = true)
         val normalAvail = compose.onNodeWithText("1 of 2 available", useUnmergedTree = true)
-        val normalRowBounds = compose.onNode(hasText("CCS 180 kW")).getUnclippedBoundsInRoot()
+        val normalRowBounds = compose.onNode(hasText("CCS 180\u00A0kW")).getUnclippedBoundsInRoot()
         val normalPlugBounds = normalPlug.getUnclippedBoundsInRoot()
         val normalAvailBounds = normalAvail.getUnclippedBoundsInRoot()
         val normalBoltWidth = normalPlugBounds.left - normalRowBounds.left - Space.md
         assertEquals(20.dp.value, normalExpectedBolt.value, 0.5f)
         assertEquals(20.dp.value, normalBoltWidth.value, 0.5f)
-        assertEquals(1, textLineCount("CCS 180 kW"))
+        assertEquals(1, textLineCount("CCS 180\u00A0kW"))
         assertTrue(normalPlugBounds.right <= normalAvailBounds.left)
         assertTrue(normalPlugBounds.top < normalAvailBounds.bottom && normalAvailBounds.top < normalPlugBounds.bottom)
 
@@ -2584,7 +2584,7 @@ class ChargerAndFuelUiTest {
         compose.waitForIdle()
         val largeExpectedBolt = expectedBolt()
         assertTrue("Expected scaled 20.sp bolt >= 28 dp, got $largeExpectedBolt", largeExpectedBolt >= 28.dp)
-        for ((plug, avail) in listOf("CCS 180 kW" to "1 of 2 available", "Type 2 22.1 kW" to "2 of 4 available")) {
+        for ((plug, avail) in listOf("CCS 180\u00A0kW" to "1 of 2 available", "Type 2 22.1\u00A0kW" to "2 of 4 available")) {
             val rowBounds = compose.onNode(hasText(plug)).getUnclippedBoundsInRoot()
             val plugBounds = compose.onNodeWithText(plug, useUnmergedTree = true).getUnclippedBoundsInRoot()
             val availBounds = compose.onNodeWithText(avail, useUnmergedTree = true).getUnclippedBoundsInRoot()
@@ -2609,18 +2609,18 @@ class ChargerAndFuelUiTest {
                         ChargerConnectorAvailability("chademo", "CCS, CHAdeMO", total = 4, available = 2, powerKw = 150.0),
                     ),
             )
-        val type2Row = compose.onNode(hasText("Type 2 22.1 kW")).getUnclippedBoundsInRoot()
-        val type2Plug = compose.onNodeWithText("Type 2 22.1 kW", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val type2Row = compose.onNode(hasText("Type 2 22.1\u00A0kW")).getUnclippedBoundsInRoot()
+        val type2Plug = compose.onNodeWithText("Type 2 22.1\u00A0kW", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val type2Avail = compose.onNodeWithText("10 of 12 available", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertEquals(expectedBolt().value, (type2Plug.left - type2Row.left - Space.md).value, 0.5f)
-        assertEquals(1, textLineCount("Type 2 22.1 kW"))
+        assertEquals(1, textLineCount("Type 2 22.1\u00A0kW"))
         assertEquals(1, textLineCount("10 of 12 available"))
         assertTrue(type2Avail.top >= type2Plug.bottom - 1.dp)
 
-        val multiRow = compose.onNode(hasText("CCS, CHAdeMO 150 kW")).getUnclippedBoundsInRoot()
-        val multiPlug = compose.onNodeWithText("CCS, CHAdeMO 150 kW", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val multiRow = compose.onNode(hasText("CCS, CHAdeMO 150\u00A0kW")).getUnclippedBoundsInRoot()
+        val multiPlug = compose.onNodeWithText("CCS, CHAdeMO 150\u00A0kW", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val multiAvail = compose.onNodeWithText("2 of 4 available", useUnmergedTree = true).getUnclippedBoundsInRoot()
-        assertTrue("Expected wrapped multi-plug label <= 2 lines", textLineCount("CCS, CHAdeMO 150 kW") <= 2)
+        assertTrue("Expected wrapped multi-plug label <= 2 lines", textLineCount("CCS, CHAdeMO 150\u00A0kW") <= 2)
         assertTrue("Expected wide wrapped plug label >= 200 dp", multiPlug.right - multiPlug.left >= 200.dp)
         assertEquals(1, textLineCount("2 of 4 available"))
         assertTrue(multiAvail.top >= multiPlug.bottom - 1.dp)

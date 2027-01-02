@@ -1,10 +1,12 @@
 package to.pubky.maps.typed
 
 import to.pubky.maps.core.FoundSpot
+import to.pubky.maps.core.HazardType
 import to.pubky.maps.core.TypedPostDraft
 import to.pubky.maps.core.buildTypedPost
 import to.pubky.maps.core.readTypedPost
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.write.HazardKind
 import to.pubky.maps.write.PaidHow
 import java.io.File
 import java.nio.file.Files
@@ -116,5 +118,27 @@ class AndroidTypedPostsTest {
             view.content,
         )
         assertTrue(view.createdAt > 1_700_000_000_000)
+    }
+
+    @Test
+    fun aHazardPostTheCoreReadsIsTheSamePostForCommonCode() {
+        val built =
+            buildTypedPost(
+                AUTHOR,
+                "geo:47.37689,8.54169",
+                TypedPostDraft.Hazard(
+                    hazardType = HazardType.OBSTACLE,
+                    heading = 120u,
+                    note = "Fallen tree",
+                    expiresAtMs = null,
+                ),
+            )
+        val view = readTypedPost("pubky://$AUTHOR${built.path}", built.json.encodeToByteArray()).toView()
+        assertEquals(built.uri, view.uri)
+        val content = view.content as TypedContent.Hazard
+        assertEquals(HazardKind.Obstacle, content.type)
+        assertEquals(120, content.heading)
+        assertEquals("Fallen tree", content.note)
+        assertTrue(content.expiresAt > view.createdAt)
     }
 }

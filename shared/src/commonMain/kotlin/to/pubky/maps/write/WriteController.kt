@@ -111,6 +111,14 @@ internal const val PUBLIC_WRITES_EXPLAINED = "public_writes_explained"
  */
 internal val PINAKES_SETTLES = 2.seconds
 
+internal const val EXPIRED_HAZARD_MESSAGE = "Your hazard report expired before it could be sent, so it was not posted."
+
+/** A hazard report still waiting when its lifetime has passed ([HazardKind.defaultLifetimeMillis] after it was written). */
+internal fun WriteOp.isExpiredHazard(now: Long): Boolean {
+    val hazard = (this as? WriteOp.TypedPost)?.draft as? TypedDraft.Hazard ?: return false
+    return now >= at + hazard.type.defaultLifetimeMillis
+}
+
 internal const val SESSION_ENDED_MESSAGE = "Your sign-in has ended, so the change was not sent. Please sign in again."
 
 /**
@@ -2282,6 +2290,13 @@ class WriteController(
         // that result is applied the write is still in flight and must not be sent again.
         if (inFlight != null || coverDeleteInFlight != null || !canSend()) return
         val head = queue.firstOrNull()
+        if (head != null && head.op.isExpiredHazard(now())) {
+            // Sent now, it would publish where the driver was, and nobody would see it as a hazard.
+            drop(head)
+            tell(EXPIRED_HAZARD_MESSAGE)
+            send()
+            return
+        }
         if (head != null) {
             val made = generation
             inFlight = head.seq

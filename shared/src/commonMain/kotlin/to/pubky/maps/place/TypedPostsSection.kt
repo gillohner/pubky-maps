@@ -159,7 +159,7 @@ internal fun TypedPostsSection(
 }
 
 private const val EMPTY =
-    "Experimental: Bitcoin accepted, conditions, ratings, place facts and species found, as facts others can use."
+    "Experimental: Bitcoin accepted, conditions, hazards, ratings, place facts and species found, as facts others can use."
 
 @Composable
 private fun SummaryBlocks(
@@ -182,6 +182,22 @@ private fun SummaryBlocks(
                 viewer = viewer,
                 writes = writes,
                 onConfirm = typed?.onConfirmCondition,
+            )
+        }
+    }
+    if (summary.hazards.isNotEmpty()) {
+        Group("Hazards")
+        summary.hazards.forEach { hazard ->
+            val heading = hazard.heading?.let { "Heading $it°" }
+            val whenLine =
+                factsLine(
+                    ageText(context.nowMillis, hazard.at, localDate(hazard.at, context)),
+                    "until ${hazardEndText(hazard.expiresAt, context)}",
+                    heading,
+                )
+            Fact(
+                factsLine(hazard.type.title, hazard.note),
+                whenLine,
             )
         }
     }
@@ -614,3 +630,13 @@ private fun dateOf(
     millis: Long,
     context: PlacePageContext,
 ): String = dateText(localDate(millis, context))
+
+/** When a hazard ends: its time ("18:30") when that is today on the phone, else its date. */
+internal fun hazardEndText(
+    millis: Long,
+    context: PlacePageContext,
+): String {
+    val end = Instant.fromEpochMilliseconds(millis).toLocalDateTime(context.timeZone)
+    val today = Instant.fromEpochMilliseconds(context.nowMillis).toLocalDateTime(context.timeZone).date
+    return if (end.date == today) clock(end.hour * 60 + end.minute) else dateText(end.date)
+}

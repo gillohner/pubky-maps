@@ -28,6 +28,9 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
@@ -873,6 +876,7 @@ class OsmAddPlacePageTest {
         val mainThreadReads = CopyOnWriteArrayList<String>()
         val anyReads = CopyOnWriteArrayList<String>()
         val gate = CountDownLatch(1)
+        val presetsVersionBefore = CategoryPresets.version.value
         val app = ApplicationProvider.getApplicationContext<Application>()
         CategoryPresets.clearLoadedForTest()
         registerBundledAssets { path ->
@@ -880,7 +884,7 @@ class OsmAddPlacePageTest {
             if (Thread.currentThread() === mainThread) {
                 mainThreadReads += path
             } else {
-                gate.await(5, TimeUnit.SECONDS)
+                gate.await(30, TimeUnit.SECONDS)
             }
             listOf(
                 File("../androidApp/src/main/assets/$path"),
@@ -922,7 +926,12 @@ class OsmAddPlacePageTest {
             assertEquals(emptyList<String>(), mainThreadReads)
 
             gate.countDown()
-            compose.waitUntil(timeoutMillis = 5_000) {
+            runBlocking {
+                withTimeout(30_000) {
+                    CategoryPresets.version.first { it > presetsVersionBefore }
+                }
+            }
+            compose.waitUntil(timeoutMillis = 30_000) {
                 compose.onAllNodesWithText("Pharmacy").fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(emptyList<String>(), mainThreadReads)
@@ -978,8 +987,8 @@ class OsmAddPlacePageTest {
                 mainThreadReads += path
             } else {
                 when (path) {
-                    "search/id-presets.tsv.gz" -> presetsGate.await(5, TimeUnit.SECONDS)
-                    "search/countries.tsv.gz" -> countriesGate.await(5, TimeUnit.SECONDS)
+                    "search/id-presets.tsv.gz" -> presetsGate.await(30, TimeUnit.SECONDS)
+                    "search/countries.tsv.gz" -> countriesGate.await(30, TimeUnit.SECONDS)
                 }
             }
             listOf(
@@ -1022,7 +1031,7 @@ class OsmAddPlacePageTest {
 
             if (presetsFirst) {
                 presetsGate.countDown()
-                compose.waitUntil(timeoutMillis = 5_000) {
+                compose.waitUntil(timeoutMillis = 30_000) {
                     CategoryPresets.version.value > presetsVersionBefore && "search/id-presets.tsv.gz" in anyReads
                 }
                 compose.waitForIdle()
@@ -1030,7 +1039,7 @@ class OsmAddPlacePageTest {
                 countriesGate.countDown()
             } else {
                 countriesGate.countDown()
-                compose.waitUntil(timeoutMillis = 5_000) {
+                compose.waitUntil(timeoutMillis = 30_000) {
                     CountryLanguages.version.value > countriesVersionBefore && "search/countries.tsv.gz" in anyReads
                 }
                 compose.waitForIdle()
@@ -1038,7 +1047,7 @@ class OsmAddPlacePageTest {
                 presetsGate.countDown()
             }
 
-            compose.waitUntil(timeoutMillis = 5_000) {
+            compose.waitUntil(timeoutMillis = 30_000) {
                 compose.onAllNodesWithText(expectedLabel).fetchSemanticsNodes().isNotEmpty()
             }
             assertEquals(emptyList<String>(), mainThreadReads)
@@ -1059,24 +1068,47 @@ class OsmAddPlacePageTest {
         val presetsEntered = CountDownLatch(1)
         val countriesEntered = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val firstPresetsFailed = CountDownLatch(1)
+        val firstCountriesFailed = CountDownLatch(1)
+        val secondPresetsRead = CountDownLatch(1)
+        val secondCountriesRead = CountDownLatch(1)
         val failFirst = AtomicBoolean(true)
+        val presetsVersionBefore = CategoryPresets.version.value
+        val countriesVersionBefore = CountryLanguages.version.value
         val app = ApplicationProvider.getApplicationContext<Application>()
         CategoryPresets.clearLoadedForTest()
         CountryLanguages.clearLoadedForTest()
         registerBundledAssets { path ->
+            // readBundledAssetText falls back from .tsv.gz to .tsv for AGP-merged APK assets,
+            // so intercept both extensions on the first attempt before allowing the retry.
             if (failFirst.get()) {
                 when (path) {
                     "search/id-presets.tsv.gz" -> {
                         presetsEntered.countDown()
-                        release.await(5, TimeUnit.SECONDS)
+                        release.await(30, TimeUnit.SECONDS)
+                        return@registerBundledAssets null
+                    }
+
+                    "search/id-presets.tsv" -> {
+                        firstPresetsFailed.countDown()
                         return@registerBundledAssets null
                     }
 
                     "search/countries.tsv.gz" -> {
                         countriesEntered.countDown()
-                        release.await(5, TimeUnit.SECONDS)
+                        release.await(30, TimeUnit.SECONDS)
                         return@registerBundledAssets null
                     }
+
+                    "search/countries.tsv" -> {
+                        firstCountriesFailed.countDown()
+                        return@registerBundledAssets null
+                    }
+                }
+            } else {
+                when (path) {
+                    "search/id-presets.tsv.gz", "search/id-presets.tsv" -> secondPresetsRead.countDown()
+                    "search/countries.tsv.gz", "search/countries.tsv" -> secondCountriesRead.countDown()
                 }
             }
             app.assets.open(path).use { it.readBytes() }
@@ -1108,14 +1140,18 @@ class OsmAddPlacePageTest {
                 }
             }
             compose.waitForIdle()
-            assertTrue(presetsEntered.await(5, TimeUnit.SECONDS))
-            assertTrue(countriesEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(presetsEntered.await(30, TimeUnit.SECONDS))
+            assertTrue(countriesEntered.await(30, TimeUnit.SECONDS))
 
             show = false
             compose.waitForIdle()
             // Keep the same mutex/generation (no clearLoadedForTest()) so reopening proves IO unlocks it.
-            failFirst.set(false)
             release.countDown()
+            assertTrue(firstPresetsFailed.await(30, TimeUnit.SECONDS))
+            assertTrue(firstCountriesFailed.await(30, TimeUnit.SECONDS))
+            assertEquals(presetsVersionBefore, CategoryPresets.version.value)
+            assertEquals(countriesVersionBefore, CountryLanguages.version.value)
+            failFirst.set(false)
 
             show = true
             compose.waitForIdle()
@@ -1123,7 +1159,15 @@ class OsmAddPlacePageTest {
                 .onNode(hasSetTextAction() and hasText("Search place type", substring = true))
                 .performScrollTo()
                 .performTextReplacement("apotheke")
-            compose.waitUntil(timeoutMillis = 5_000) {
+            assertTrue(secondPresetsRead.await(30, TimeUnit.SECONDS))
+            assertTrue(secondCountriesRead.await(30, TimeUnit.SECONDS))
+            runBlocking {
+                withTimeout(30_000) {
+                    CategoryPresets.version.first { it > presetsVersionBefore }
+                    CountryLanguages.version.first { it > countriesVersionBefore }
+                }
+            }
+            compose.waitUntil(timeoutMillis = 30_000) {
                 compose.onAllNodesWithText("Pharmacy").fetchSemanticsNodes().isNotEmpty()
             }
         } finally {

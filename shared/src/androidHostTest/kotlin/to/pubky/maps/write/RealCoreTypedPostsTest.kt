@@ -11,6 +11,7 @@ import to.pubky.maps.core.conditionDefaultLifetimeMs
 import to.pubky.maps.core.decodeRoutePolyline
 import to.pubky.maps.core.defaultCoreConfig
 import to.pubky.maps.core.foundSpotUri
+import to.pubky.maps.core.hazardDefaultLifetimeMs
 import to.pubky.maps.core.readPrivateRoute
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.routes.MAX_ROUTE_CONTENT_CHARS
@@ -56,6 +57,7 @@ class RealCoreTypedPostsTest {
             listOf(
                 TypedDraft.Paid(accepted = true, methods = listOf(PaidHow.Onchain)),
                 TypedDraft.Condition("amenity=shelter", ConditionIs.Dirty, "Leaves inside"),
+                TypedDraft.Hazard(HazardKind.Obstacle, heading = 120, note = "Branch on road"),
                 TypedDraft.Rating(7, "Good espresso"),
                 TypedDraft.Facts(
                     mapOf(
@@ -122,6 +124,13 @@ class RealCoreTypedPostsTest {
     fun thePageSaysTheConditionLifetimesTheCoreSets() {
         for (preset in ConditionPresets) {
             assertEquals(conditionDefaultLifetimeMs(preset.tag), conditionLifetimeDays(preset.tag) * 86_400_000L, preset.tag)
+        }
+    }
+
+    @Test
+    fun thePageSaysTheHazardLifetimesTheCoreSets() {
+        for (kind in HazardKind.entries) {
+            assertEquals(hazardDefaultLifetimeMs(kind.toCore()), kind.defaultLifetimeMillis, kind.name)
         }
     }
 

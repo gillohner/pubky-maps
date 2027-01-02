@@ -105,8 +105,8 @@ python3 -I .agents/skills/verify/check-links.py   # 1 s: relative links, #anchor
 ./gradlew ktlintFormat check verifyRoborazziDirectDebug
 ```
 
-- It has all unit and screenshot tests, Android lint and ktlint. The `build` job runs the same tasks (without
-  the format) and the debug APK in about 12 minutes.
+- It has all unit and screenshot tests, Android lint and ktlint. The `build` job runs the same tasks
+  (without the format); the `apk` job builds the debug APK in parallel.
 - Only want the formatting? `./gradlew ktlintCheck` takes 2 min the first time, then seconds.
 
 ## See the real app
@@ -134,7 +134,8 @@ look at light, dark and satellite.
 
 | Job | Time | Proves | Does not prove |
 | --- | --- | --- | --- |
-| `build` | 12 min | Unit tests, lint, screenshots, the APK builds | Anything about the real map |
+| `build` | ~20 min | Unit tests, lint, screenshots, and CI tool self-checks | The debug APK builds or anything about the real map |
+| `apk` | ~7 min | The debug APK builds and packages with the Rust core | Unit tests, lint, screenshots, or anything about the real map |
 | `emulator-smoke` | ~16 min per part (3 parts) | The app starts, draws a map, and its main paths work on Android 15 | That the map looks right, speed on a phone, other Android versions |
 | `synonym-blocked` | 10 min | The app works with every Synonym host blocked | Other servers failing, except the map styles |
 | `frame-timing` | ~26 min per part (2 parts; branches: map, theme, benchmark, Gradle, workflow changes; nightly on `main`) | No main path got clearly slower | The speed of the map's own drawing |

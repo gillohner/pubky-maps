@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.hasScrollAction
@@ -270,6 +271,47 @@ class SettingsRowsTest {
         // The sheet's title; the row is under the sheet, out of TalkBack's reach.
         assertEquals(1, compose.onAllNodesWithText("Map data").fetchSemanticsNodes().size)
         compose.onNodeWithText("Report a map error", substring = true).assertExists()
+    }
+
+    @Test
+    fun speedCamerasAndPoliceHaveSeparateSwitchesUnderLocalRulesOnlyWhenExperimentalIsOn() {
+        compose.setContent { Settings() }
+        compose.onAllNodesWithText("Speed camera hazards").assertCountEquals(0)
+        compose.onAllNodesWithText("Police hazards").assertCountEquals(0)
+    }
+
+    @Test
+    fun speedCamerasAndPoliceSwitchesToggleIndependentlyWhenExperimentalIsOn() {
+        var speedCameras = false
+        var police = false
+        compose.setContent {
+            PubkyMapsTheme {
+                SettingsScreen(
+                    appInfo = AppInfo(versionName = "0.1.0-edge.11", versionCode = 1_000_011),
+                    settings = AppSettings(typedPosts = true, hazardSpeedCameras = true, hazardPolice = false),
+                    onOpenServers = {},
+                    onOpenStoredOnline = {},
+                    onOpenOpenIn = {},
+                    onThemeChange = {},
+                    onOpenLicences = {},
+                    onBack = {},
+                    onHazardSpeedCamerasChange = { speedCameras = it },
+                    onHazardPoliceChange = { police = it },
+                )
+            }
+        }
+        compose
+            .onNodeWithText("Speed camera hazards")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+        compose
+            .onNodeWithText("Police hazards")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+
+        compose.onNodeWithText("Police hazards").performClick()
+        assertEquals(true, police)
+        assertEquals(false, speedCameras)
     }
 }
 

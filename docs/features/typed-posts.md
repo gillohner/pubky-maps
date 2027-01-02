@@ -1,8 +1,9 @@
 # Typed posts (experimental)
 
 Typed posts are small facts about a place that others can use: whether Bitcoin worked or was refused,
-that a water tap is dry or a trail is muddy, a half-star rating, place facts, or a species found.
-`payment`, `condition`, `facts` and `found` are stored as `maps` posts under `/pub/maps/v1/posts/`;
+that a water tap is dry or a trail is muddy, a road or cycleway hazard, a half-star rating, place
+facts, or a species found.
+`payment`, `condition`, `hazard`, `facts` and `found` are stored as `maps` posts under `/pub/maps/v1/posts/`;
 `route` posts (saved planned routes and opened GPX tracks) are stored privately under
 `/priv/maps/v1/posts/`; ratings are stored as social `rating` posts under `/pub/social/v1/posts/`.
 This is an experiment: the format may change.
@@ -12,24 +13,26 @@ This is an experiment: the format may change.
 - Switch typed posts on in Settings → **Experimental** → **Typed posts (experimental)**. It is off
   until you switch it on.
 - See what typed posts say about a place on its page, in its **Typed posts** section: current
-  conditions, "Paid with Bitcoin here", the rating, place facts and species found. They come from
-  you and the people you follow, and from the Experimental Nexus.
-- See current conditions as dots on the map: green for OK, red for closed, dirty, broken, dry,
-  blocked, muddy, icy or snow.
-- Signed in, add a typed post on a place's page: **Add** in its **Typed posts** section (all five
-  kinds), or tap stars directly at the top of the place composer sheet (**Post** / **Add photo**)
-  for a **Rating**, and delete your own.
+  conditions, active hazards, "Paid with Bitcoin here", the rating, place facts and species found.
+  They come from you and the people you follow, and from the Experimental Nexus.
+- See current conditions as dots on the map (green for OK, red for closed, dirty, broken, dry,
+  blocked, muddy, icy or snow) and active hazards as amber dots.
+- Signed in, add a typed post on a place's page: **Add** in its **Typed posts** section (all six
+  kinds), tap **Report hazard** (the warning button on top of the map buttons) while driving to
+  report a **Hazard** (with a confirmation before every post), or tap stars directly at the top of the place composer sheet
+  (**Post** / **Add photo**) for a **Rating**, and delete your own.
 - Keep planned routes and opened GPX tracks with a line privately under **You → Routes** on your
   homeserver (`/priv/maps/v1/posts/`): saved offline through the outbox, simplified to stay within
   the 200,000-character post limit, renamed on your homeserver, deleted with **Undo**, and
   reconstructed back to GPX when opened on the map or shared (with an optional 200 m trim at both
   ends).
-- Pick one of five public place kinds and fill in a few fields:
+- Pick one of six public place kinds and fill in a few fields:
 
 | Kind | What it says | Fields |
 | --- | --- | --- |
 | Paid here | Whether Bitcoin worked or was refused here | Worked or Refused, methods (`Lightning`, `Lightning contactless`, `On-chain`), optional note |
 | Condition | The state of a water tap, toilet, trail, bench, shelter or place feature | Subject (prefilled from the place's own OpenStreetMap tags), state (`OK`, `Closed`, `Dirty`, `Broken`, `Dry`, `Blocked`, `Muddy`, `Icy`, `Snow`), optional note |
+| Hazard | Something on a road or cycleway people should know now | Type (`Accident`, `Road closed`, `Roadworks`, `Obstacle`, `Traffic jam`, `Ice`, `Flooding`, `Poor visibility`, `Police`, `Speed camera`, `Other`), optional heading (`0–359°`), optional note (required for `Other`) |
 | Rating | A star rating | 0.5 to 5 stars in half-star steps (tap a star again for a half star), optional text |
 | Facts | Plain-language facts checked about the place | Tailored yes/no/choice questions by place type (raw OpenStreetMap tags stay hidden), optional place link (`website`, `website:menu`, `website:booking`, `contact:instagram`, `contact:facebook`, `contact:tripadvisor`), optional note |
 | Found | A species you found | Built-in species picker (with Wikidata link) or free name offline, optional Wikidata URL, count, date (`YYYY-MM-DD`), note, where |
@@ -43,7 +46,7 @@ restarts even with the switch off.
 
 ## The switch and the sign-in
 
-`maps` typed posts (`payment`, `condition`, `facts`, `found`) are kept in `/pub/maps/v1/posts/` and
+`maps` typed posts (`payment`, `condition`, `hazard`, `facts`, `found`) are kept in `/pub/maps/v1/posts/` and
 private `route` posts in `/priv/maps/v1/posts/` on your homeserver; social `rating` posts live
 under `/pub/social/v1/posts/`. With the switch on, the sign-in also asks Pubky Ring for
 `/pub/maps/v1/posts/` and `/priv/maps/v1/posts/`.
@@ -57,7 +60,7 @@ under `/pub/social/v1/posts/`. With the switch on, the sign-in also asks Pubky R
   sign in again once they are sent, as a sign-out drops them.
 - When the old sign-in cannot be revoked (no connection), the phone could not delete all of it,
   or the new sign-in cannot start, you stay signed out and the Account page opens with the reason.
-- On the typed post page, **Post** stays off for `Paid here`, `Condition`, `Facts` and `Found` while
+- On the typed post page, **Post** stays off for `Paid here`, `Condition`, `Hazard`, `Facts` and `Found` while
   the app knows your sign-in does not allow `/pub/maps/v1/posts/`; **Rating** stays available.
   Before the app reached your homeserver in this run (offline at start), a typed post waits in the
   outbox; if the sign-in turns out not to allow it, it is taken back with a message.
@@ -75,6 +78,27 @@ font-scaled public globe icon in the top bar. What you typed stays when you swit
   is shown as current for the spec's default lifetime (`amenity=drinking_water` 7 days,
   `amenity=toilets` 3, `highway=*` 14, `amenity=bench` 30, `amenity=shelter` 14, anything else 7),
   then as past. The page says how long.
+- **Hazard**: pick a type (`Accident`, `Road closed`, `Roadworks`, `Obstacle`, `Traffic jam`, `Ice`,
+  `Flooding`, `Poor visibility`, `Other`, plus `Police` and `Speed camera` when their own switches
+  under Settings → **Local rules** are on), an optional compass heading (`0–359°`, blank for both
+  directions), and an optional note (required for `Other`). Active hazards stay visible for their
+  default lifetime (`Traffic jam` 1 hour; `Police` 2 hours; `Accident`, `Obstacle`, `Poor visibility`
+  and `Speed camera` 4 hours; `Ice`, `Flooding` and `Other` 24 hours; `Road closed` and
+  `Roadworks` 7 days) and disappear once expired.
+- **Report hazard while driving**: signed in with the permission for typed posts, a road route
+  (not public transport) shows **Report hazard** on top of the column of map buttons, away from
+  **End**. Its card takes the guidance bar's place, so the next turn's banner and the voice's switch
+  stay in view: pick a type, then **"Post this hazard publicly?"** shows the summary, the exact
+  `geo:` point, the heading and the lifetime before **Post**. Nothing is posted by picking. System
+  Back goes one step back: from the public step to the types, from the types out of the card.
+  - The report uses only a fresh measured position: at most 10 s old and 50 m wide. While the
+    position is estimated (in a tunnel, in a short gap, waiting at a tunnel's end), approximate,
+    off or missing, the card only says why nothing can be reported now.
+  - The heading is the route's way ahead, sent only while you drive along the route; off the
+    route or while a new route is asked for, no heading is sent.
+  - A report still waiting in the outbox when its lifetime has passed (written offline, sent hours
+    later) is dropped before sending, and the app says so: "Your hazard report expired before it
+    could be sent, so it was not posted."
 - **Rating**: tap a star for full stars, tap the same star again for a half star, tap a third time
   to clear (`1` to `10` half stars). **Post** is on once stars are picked.
 - **Facts**: answer at least one plain-language question (such as Entrance, Accessible toilet,
@@ -142,6 +166,7 @@ Nexus and the kept index.
 | Group | What it shows |
 | --- | --- |
 | Conditions | The newest condition about each subject, current ones first: "Drinking water: dry", "Now · 2 h ago · until 9 Dec". Current conditions show **Still there** and **Gone** buttons with counts and people you follow first. One past its expiry says "Past" and is never shown as current. |
+| Hazards | Every active (non-expired) hazard reported here, newest first, with its type, note, age, when it ends (the time when that is today, else the date) and optional heading; other people's `Speed camera` and `Police` hazards are shown only while their own switches under Settings → **Local rules** are on (both on by default). Your own stay, and stay under **Yours** and on **You**, with a switch off. |
 | Paid with Bitcoin here | The newest payment's date, whether it worked or was refused, and how ("Last on 3 Dec 2026 · Worked · Lightning"), plus how many typed posts say so |
 | Rating | The average of each person's newest rating ("★ 4.5", "2 ratings"): one person counts once |
 | Facts | The newest value per checked tag across users (plain-language labels; a later post adds to the same person's earlier ones), tappable rows for validated place links naming who posted them (your own also fill missing quick-action and **Look it up on** buttons on the place page), and the newest notes (up to three) |
@@ -192,10 +217,12 @@ copy of what a post says is never used. They come from two sources, merged by th
 ### On the map
 
 The map shows a dot for each current condition the app index (or your own sent typed posts) knows a
-place for: green when the newest says OK, red for any problem state. A dot goes within a minute of
-its condition's expiry. A condition about a `geo:` point is at that point; one about another link
-only where this phone knows the place's point (you Bookmarked, Tagged or opened it). A tap opens the
-place. An expired condition has no dot.
+place for: green when the newest says OK, red for any problem state. Active non-expired hazards
+show as amber dots; other people's speed cameras and police only while their switches under
+Settings → **Local rules** are on, your own always.
+A dot goes within a minute of its condition's or hazard's expiry. A condition or hazard about a
+`geo:` point is at that point; one about another link only where this phone knows the place's point
+(you Bookmarked, Tagged or opened it). A tap opens the place. Expired entries have no dot.
 
 ## Servers
 
@@ -207,11 +234,11 @@ open while typed posts are on.
 
 ## Details
 
-- `payment`, `condition`, `facts`, `found` and private `route` are `maps` posts built and checked by
+- `payment`, `condition`, `hazard`, `facts`, `found` and private `route` are `maps` posts built and checked by
   `pubky-maps-specs` (`core/maps-specs/`) and `core/src/maps.rs`; `rating` is a `PubkySocialPost`
   (`kind = "rating"`, 1 to 10 half stars) built and checked by `pubky-social-specs` (v1.1 sub-spec
   draft).
-- `kind` is `payment`, `condition`, `facts`, `found` (under `/pub/maps/v1/posts/`), `route` (under
+- `kind` is `payment`, `condition`, `hazard`, `facts`, `found` (under `/pub/maps/v1/posts/`), `route` (under
   `/priv/maps/v1/posts/`, encoding 2 to 100 waypoints, a 5-decimal Google Encoded Polyline
   simplified via Douglas-Peucker within 200,000 JSON characters, distance/climb/duration and recorded
   flag, skipping already-cached `editId` versions on refresh, and reconstructing GPX 1.1 files from

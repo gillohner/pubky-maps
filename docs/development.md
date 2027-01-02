@@ -260,8 +260,11 @@ check them against a fake adb).
   (`scripts/ci/core_threads.py`, checked by `scripts/ci/core-threads-check.py`).
 - A tap that opens a page goes through `tap_to` (`scripts/ci/emulator-lib.sh`): when a read after
   the tap dismissed another app's "isn't responding" dialog and the page still did not open, the row
-  or button is tapped again, as the tap may have fallen on the dialog. `scripts/ci/emulator-lib-check.py`
-  checks this against a fake adb.
+  or button is tapped again, as the tap may have fallen on the dialog. `emulator-smoke.sh`'s
+  `open_settings` (`wait_settled` in `emulator-lib.sh`) and `scroll_to` also wait until two dumps
+  1 s apart show the same bounds for the target before tapping, so screen transitions and scrolled
+  rows have come to rest (`scripts/ci/emulator-lib-check.py` and `scripts/ci/emulator-smoke-check.py`
+  check this against a fake adb).
 - Map layers opens over half the screen, and `uiautomator` leaves out every row below the edge. A test that
   switches a layer uses `layer_switch` (`scripts/ci/emulator-lib.sh`), one that only reads the panel
   `open_layers` and `layer_row`: they raise the panel by one tap on its handle and scroll to the row. The
@@ -311,7 +314,9 @@ under the top. A slow drag from half to the lowest stop leaves the map above the
 taken again every 2 s (at most 30 s) until the area holds drawn map content (at least 40 colours,
 none over 90 %) and two shots in a row are at least 97 % alike (`scripts/ci/emulator-place-check.py`
 checks this settle loop, the route-line retry and the Walk-at-top step order), so street names and
-icons have finished drawing first.
+icons have finished drawing first. While guiding, after a long-press opens the `Add stop` card, the
+test waits for `Add stop` to settle at the same bounds in two dumps 1 s apart (`wait_settled`) before
+tapping the empty map to close it.
 
 ### Pubky places (`scripts/ci/emulator-pubky-pois.sh`)
 
@@ -329,7 +334,9 @@ panel so the base light fills restore.
 Two tiny styles are served on the runner.
 
 - An area downloads from Settings → Offline maps until Ready, with at most 4 tile requests at a
-  time, the app's User-Agent and no tile twice.
+  time, the app's User-Agent and no tile twice; after the row is Ready, the check waits up to 15 s
+  for the async Overpass place-details request to reach the fixture log before running the
+  download assertions once (checked by `scripts/ci/emulator-offline-check.py` in the build job).
 - After the server moves its tiles to a new release, the app updates the area by itself, and no tile
   of the old release is linked to it afterwards (read from a copy of MapLibre's database).
 - With the server gone, the area draws in light and dark. The light style is served already expired,
@@ -588,8 +595,10 @@ times on the API 35 emulator, with animations on:
 `./gradlew --offline :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest` for the selected
 `FrameTimingBenchmark` paths (all of `FrameTimingBenchmark` when `--part` is omitted), and hands
 the result file to `scripts/ci/frame_timing.py` with `--expect` so missing paths (including paths
-without a baseline) fail with exit 2. The helpers it shares with the generator and `StartupBenchmark`
-are in `baselineprofile/.../StartSteps.kt`.
+without a baseline) fail with exit 2. The helpers it shares with the generator and `StartupBenchmark` are in
+`baselineprofile/.../StartSteps.kt` (including a 90 s `waitForMapDrawn` budget for cold software
+renders); `offline_fixture_server.py` keeps `HTTP/1.1` connections open over `adb reverse` with a
+64-connection listen backlog (`scripts/ci/offline-fixture-server-check.py`).
 
 Both `frame-timing` (on the `benchmarkRelease` APK) and `update-apks` (on `old.apk`) fail if any
 method in the shrunk APK uses more than 256 registers (`scripts/ci/dex-registers.py`, checked by
@@ -700,7 +709,7 @@ jobs" keeps the old main.
 
 The `changes` job also checks (`scripts/ci/already-tested.py`) whether a push to `main` can skip all
 downstream jobs because one of the latest 100 green runs already tested the exact same tree as its
-own head (`changes`, `build`, and every `emulator-smoke` part green, no failed job), or whether a
+own head (`changes`, `build`, `apk`, and every `emulator-smoke` part green, no failed job), or whether a
 nightly run (`schedule`, `30 1 * * *`) can skip because `main`'s tree already passed a full
 `schedule` or `workflow_dispatch` run (every job and matrix part green). When a run is
 not skipped, a nightly or manual run runs all jobs, and on a branch `changes` picks which jobs a
@@ -709,7 +718,7 @@ when the map, theme, benchmark, its recorded answers, Gradle setup, `android.yml
 Kotlin in `*Test/`), `region-pack` when the region-pack reader, test or MapLibre version changed, and the
 update probe when the updater or the release changed.
 
-Every job that needs cargo-ndk, and the Synonym-blocked job, which only reads the build job's
+Every job that needs cargo-ndk, and the Synonym-blocked job, which only reads the `apk` job's
 cargo cache, gets Rust through `.github/actions/rust-android`, which holds the one cargo-ndk
 version. That version is part of the cargo cache's name, so a new cargo-ndk starts a new cache.
 The Synonym-blocked job sets the action's `android: false`: it builds only a host example, so it
@@ -729,7 +738,7 @@ decisions or section headings in `docs/decisions/*.md` are checked by
 `.agents/skills/verify/check-links.py` in the build job (self-checked by
 `scripts/ci/check-links-check.py`).
 
-The `build` job's `check, screenshots, debug APK` step times out its Gradle command at 30 minutes
+The `build` job's `check, screenshots` step times out its Gradle command at 30 minutes
 inside a 33-minute step limit (45-minute job limit). On timeout it prints `jstack -l` for any
 running `GradleWorkerMain` before stopping Gradle so `if: failure()` still uploads reports.
 
@@ -762,6 +771,8 @@ libraries in steps it can try again, and the emulator tests never download any:
   shared-cache ktlint check (`scripts/ci/ktlint-cache-check.py`) runs `--offline` after `check` with
   a 10-minute step limit and a 180 s limit per Gradle call (printing output so far and retrying once
   on timeout), verified by `scripts/ci/ktlint-cache-self-check.py`.
+- The `apk` job runs it in its own step too, before it builds the debug APK. It only reads the Gradle
+  cache. It alone saves the cargo cache, since it builds the core for this machine and for Android.
 - The frame-timing job and both jobs of `baseline-profile.yml` run it with their build, in the same
   loop, then run the emulator test with `--offline`. A library the test run would fetch then fails
   every run, not only a busy one.

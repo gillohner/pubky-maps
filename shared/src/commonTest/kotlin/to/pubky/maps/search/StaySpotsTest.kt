@@ -736,6 +736,55 @@ class StaySpotsTest {
         }
 
     @Test
+    fun unchosenFirstCardStaysShownWhenALateNearerStaySpotArrives() =
+        runTest {
+            val gate = kotlinx.coroutines.CompletableDeferred<List<PinakesPlace>>()
+            val search = OvernightSearch()
+            val c =
+                SearchController(
+                    search,
+                    InMemoryRecentSearchStore(),
+                    this,
+                    io = UnconfinedTestDispatcher(testScheduler),
+                    staySpots = { gate.await() },
+                )
+            val view = GeoBox(west = -46.7, south = -23.6, east = -46.6, north = -23.5)
+            val area = SearchArea(centre = GeoPoint(-23.55, -46.65), zoom = 13.0, halfDiagonalMeters = 7_000.0, view = view)
+            c.searchOvernight(area)
+            advanceTimeBy(2_000)
+            val campsite =
+                c.state.value.listed
+                    .single { it.place.title == "Camping Represa" }
+            assertNull(c.state.value.chosenOvernightResult)
+            assertEquals(
+                campsite.place.uri,
+                c.state.value.focusedOvernightResult
+                    ?.place
+                    ?.uri,
+            )
+
+            // A stay spot nearer the centre arrives later and moves to index 0 of the list.
+            val nearerStay = staySpot(GeoPoint(-23.5501, -46.6501))
+            gate.complete(listOf(nearerStay))
+            advanceUntilIdle()
+            assertEquals(2, c.state.value.listed.size)
+            assertEquals(
+                nearerStay.uri,
+                c.state.value.listed
+                    .first()
+                    .place.uri,
+            )
+            assertEquals(
+                campsite.place.uri,
+                c.state.value.focusedOvernightResult
+                    ?.place
+                    ?.uri,
+            )
+            assertNull(c.state.value.chosenOvernightResult)
+            assertNull(c.state.value.overnightFocusToMove)
+        }
+
+    @Test
     fun spotsAskedWhenAFilterComesOffSearchFromTheTapAndAddNothingToTheNextSearch() =
         runTest {
             val berlinGate = kotlinx.coroutines.CompletableDeferred<Unit>()

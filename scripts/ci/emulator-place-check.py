@@ -252,6 +252,40 @@ def check_metric_distance_setting(text):
 if err := check_metric_distance_setting(PLACE_TEXT):
     failures.append(err)
 
+
+def check_guided_card_settled_before_empty_map_tap(text):
+    """Checks that emulator-place.sh waits for Add stop to settle before tapping empty map."""
+    anchor = "# While guiding, a long-press drops a pin"
+    start = text.find(anchor)
+    scoped = text[start:] if start >= 0 else text
+    markers = [
+        ('wait_for "Turn left onto Rudolf-Brun-Brücke."', scoped.find('wait_for "Turn left onto Rudolf-Brun-Brücke."')),
+        ('wait_settled "Add stop"', scoped.find('wait_settled "Add stop"')),
+        ('adb shell input tap 540 1400', scoped.find('adb shell input tap 540 1400')),
+        ('wait_gone "Add stop" 20', scoped.find('wait_gone "Add stop" 20')),
+    ]
+    missing = [name for name, pos in markers if pos < 0]
+    if missing:
+        return f"missing guided-card settle marker(s): {', '.join(missing)}"
+    positions = [pos for _, pos in markers]
+    if positions != sorted(positions):
+        return f"guided-card settle markers out of order: {[(n, p) for n, p in markers]}"
+    return None
+
+
+if err := check_guided_card_settled_before_empty_map_tap(PLACE_TEXT):
+    failures.append(err)
+
+expect(
+    check_guided_card_settled_before_empty_map_tap(
+        'wait_for "Turn left onto Rudolf-Brun-Brücke."\n'
+        'adb shell input tap 540 1400\n'
+        'wait_gone "Add stop" 20'
+    )
+    is not None,
+    "check_guided_card_settled_before_empty_map_tap accepted missing wait_settled",
+)
+
 # Self-tests for check_walk_at_full_step_order: moving Walk before Full or dropping wait_routes 2 must fail.
 expect(
     check_walk_at_full_step_order(

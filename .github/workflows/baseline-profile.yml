@@ -72,7 +72,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      # android.yml's build job saves the cargo and Gradle caches; this job only reads them.
+      # android.yml saves the caches (apk job: cargo, build job: Gradle); this job only reads them.
       - uses: ./.github/actions/rust-android
         with:
           cache-key: android-app

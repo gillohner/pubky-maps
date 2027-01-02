@@ -274,4 +274,41 @@ class TypedPostsTest {
             ).draft(choices),
         )
     }
+
+    @Test
+    fun hazardDraftsCheckHeadingOtherNoteAndLocalRulesSeparately() {
+        val choices = FoundChoices.of("geo:47.37689,8.54169", null)
+        assertTrue(TypedDraft.Hazard(HazardKind.Obstacle, heading = 0, note = null).canPost())
+        assertTrue(TypedDraft.Hazard(HazardKind.Accident, heading = 359, note = "Lane closed").canPost())
+        assertFalse(TypedDraft.Hazard(HazardKind.Accident, heading = -1).canPost())
+        assertFalse(TypedDraft.Hazard(HazardKind.Accident, heading = 360).canPost())
+        assertFalse(TypedDraft.Hazard(HazardKind.Accident, note = "é".repeat(281)).canPost())
+        assertFalse(TypedDraft.Hazard(HazardKind.Other, note = "  ").canPost(), "other requires a note")
+        assertTrue(TypedDraft.Hazard(HazardKind.Other, note = "  Rockfall ").canPost())
+        assertEquals(TypedDraft.Hazard(HazardKind.Ice, heading = 90, note = null), TypedDraft.Hazard(HazardKind.Ice, 90, "  ").trimmed())
+
+        // Speed cameras and police are gated by their own independent switches.
+        val visibleNeither = HazardKind.visibleFor(allowSpeedCameras = false, allowPolice = false)
+        assertFalse(HazardKind.SpeedCamera in visibleNeither)
+        assertFalse(HazardKind.Police in visibleNeither)
+        val visibleCamOnly = HazardKind.visibleFor(allowSpeedCameras = true, allowPolice = false)
+        assertTrue(HazardKind.SpeedCamera in visibleCamOnly)
+        assertFalse(HazardKind.Police in visibleCamOnly)
+        val visiblePoliceOnly = HazardKind.visibleFor(allowSpeedCameras = false, allowPolice = true)
+        assertFalse(HazardKind.SpeedCamera in visiblePoliceOnly)
+        assertTrue(HazardKind.Police in visiblePoliceOnly)
+
+        val camForm = TypedForm(kind = TypedKind.Hazard, hazardType = HazardKind.SpeedCamera, hazardHeading = "120")
+        assertNull(camForm.draft(choices, allowSpeedCameraHazards = false, allowPoliceHazards = true))
+        assertEquals(
+            TypedDraft.Hazard(HazardKind.SpeedCamera, 120, null),
+            camForm.draft(choices, allowSpeedCameraHazards = true, allowPoliceHazards = false),
+        )
+        val policeForm = TypedForm(kind = TypedKind.Hazard, hazardType = HazardKind.Police)
+        assertNull(policeForm.draft(choices, allowSpeedCameraHazards = true, allowPoliceHazards = false))
+        assertEquals(
+            TypedDraft.Hazard(HazardKind.Police, null, null),
+            policeForm.draft(choices, allowSpeedCameraHazards = false, allowPoliceHazards = true),
+        )
+    }
 }

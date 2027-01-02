@@ -131,6 +131,17 @@ open_offline_maps() {
     tap_to "$xy" "Offline maps" "Custom area" 15 > /dev/null || fail "Offline maps did not open (no Custom area)"
 }
 
+# Waits up to $1 seconds for the async Overpass place-details request that begins once the area is
+# listed; the caller then runs the download-limits check once without retrying it.
+wait_for_overpass() {
+    local _
+    for _ in $(seq 1 "$1"); do
+        if grep -qE '"path":[[:space:]]*"/overpass"' "$log" 2> /dev/null; then return 0; fi
+        sleep 1
+    done
+    return 0
+}
+
 # Waits up to $2 seconds until the list shows the area done: its row ends in its menu ("More for
 # Fixture Town") where a download's ends in its ring with Pause or Resume.
 wait_ready() {
@@ -167,6 +178,8 @@ wait_ready offline-list 120 || fail "the offline map did not finish downloading"
 wait_for "Fixture Town" 5 > /dev/null || fail "the offline map is not named after the town in its area"
 screenshot offline-ready
 check_alive "offline map ready"
+
+wait_for_overpass 15
 
 # The light style downloads first; the dark one finds the tiles they share on the phone.
 python3 -I - "$log" <<'PY' || fail "the download did not keep to the limits"
