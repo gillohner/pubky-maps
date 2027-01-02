@@ -145,9 +145,12 @@ BAKERY_PHONE = "+41 44 000 00 00"
 
 def tile_of(lat: float, lon: float) -> tuple[int, int]:
     """The zoom 14 tile at a point."""
+    if not (math.isfinite(lat) and math.isfinite(lon) and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        raise ValueError(f"coordinates out of range: ({lat}, {lon})")
+    clamped_lat = max(-85.05112878, min(85.05112878, lat))
     n = 2**14
     x = int((lon + 180) / 360 * n)
-    y = int((1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n)
+    y = int((1 - math.asinh(math.tan(math.radians(clamped_lat))) / math.pi) / 2 * n)
     return x, y
 
 
@@ -165,9 +168,9 @@ def overpass_answer(query: str) -> bytes:
     OSM tags), and the line its `make end; out;` gives."""
     columns = re.search(r"\[out:csv\(([^;]*);", query).group(1).split(",")
     south, west, north, east = map(float, re.search(r"\[bbox:([^\]]*)\]", query).group(1).split(","))
-    if not all(math.isfinite(v) for v in (south, west, north, east)):
-        raise ValueError("non-finite bbox")
     (west_x, north_y), (east_x, south_y) = tile_of(north, west), tile_of(south, east)
+    if east_x >= west_x and south_y >= north_y and (east_x - west_x + 1) * (south_y - north_y + 1) > 100_000:
+        raise ValueError("bbox spans too many tiles")
     rows = []
     for x in range(west_x, east_x + 1):
         for y in range(north_y, south_y + 1):
