@@ -391,10 +391,7 @@ fun SearchList(
                         now,
                         selected = result == state.selected,
                         grows = rowsGrow,
-                        includeMissingPlug =
-                            result.place.askedPlugs ||
-                                result.place.facts.keys
-                                    .any { it == "amenity" || it.startsWith("socket:") },
+                        includeMissingPlug = result.place.plugsAsked,
                         preferredFuelGrade = state.activeFuelGrade,
                         modifier = Modifier.rowMotion(this),
                     ) { actions.onSelect(result) }
@@ -1356,15 +1353,7 @@ private fun ResultRow(
         remember(result.fuelPrices, preferredFuelGrade, nowEpochSec) {
             result.fuelPrices?.let { fuelSummaryText(it, preferredFuelGrade, nowEpochSec) }
         }
-    val overnightSummary =
-        remember(
-            result.isOvernightPlace,
-            result.isChargingStation,
-            result.isFuelStation,
-            result.osmDetails,
-        ) {
-            result.overnightSummary()
-        }
+    val overnightSummary = rememberOvernightSummary(result)
     val detailSummary =
         remember(
             place.title,
@@ -1409,6 +1398,23 @@ private fun ResultRow(
 }
 
 private val OVERNIGHT_ICON_SIZE = 16.sp
+
+/**
+ * [SearchResult.overnightSummary] of [result], kept while what it reads stays: the row's facts too, since a
+ * car park first in a `;` list (`amenity=parking;charging_station`) keeps the line a charger drops, and the
+ * facts of a row may arrive after it is shown.
+ */
+@Composable
+internal fun rememberOvernightSummary(result: SearchResult): OvernightRowSummary? =
+    remember(
+        result.isOvernightPlace,
+        result.isChargingStation,
+        result.isFuelStation,
+        result.osmDetails,
+        result.place.facts,
+    ) {
+        result.overnightSummary()
+    }
 
 /**
  * First-line summary on overnight/camping/motorhome rows: price or `"Free"`, then small power,

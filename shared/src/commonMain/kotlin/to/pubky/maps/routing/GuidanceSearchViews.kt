@@ -59,7 +59,6 @@ import androidx.compose.ui.unit.sp
 import to.pubky.maps.fuel.FuelGrade
 import to.pubky.maps.place.LiveChargerStatus
 import to.pubky.maps.place.OpeningLine
-import to.pubky.maps.place.OvernightRowSummary
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteTile
@@ -71,6 +70,7 @@ import to.pubky.maps.search.alongRouteImportantOpeningText
 import to.pubky.maps.search.alongRoutePlaceTitle
 import to.pubky.maps.search.icon
 import to.pubky.maps.search.overnightFilterChips
+import to.pubky.maps.search.rememberOvernightSummary
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
@@ -607,17 +607,6 @@ private fun AlongRouteCategoryTile(
         }
     }
 }
-
-@Composable
-private fun rememberOvernightSummary(result: SearchResult): OvernightRowSummary? =
-    remember(
-        result.isOvernightPlace,
-        result.isChargingStation,
-        result.isFuelStation,
-        result.osmDetails,
-    ) {
-        result.overnightSummary()
-    }
 
 @Composable
 private fun rememberImportantOpening(

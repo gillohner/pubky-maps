@@ -33,6 +33,7 @@ import to.pubky.maps.status.ServicePart
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -468,5 +469,21 @@ class MotorhomePlacesTest {
             )
         assertEquals(MotorhomeKind.DumpStation, dumpAtParking?.kind)
         assertEquals("parking;sanitary_dump_station", dumpAtParking?.facts?.get("amenity"))
+    }
+
+    @Test
+    fun aLayerPlaceWithAChargerInItsAmenityListHasNoPlugsAsked() {
+        // The layer asks for no `socket:*` tag, so its row must not say "Plug not known"; `amenity` alone is no proof.
+        val dump =
+            MotorhomePlace(
+                OsmId(OsmType.Node, 7),
+                47.0,
+                8.3,
+                kind = MotorhomeKind.DumpStation,
+                facts = mapOf("amenity" to "sanitary_dump_station;charging_station"),
+            ).toPlaceRef()
+        assertFalse(dump.plugsAsked)
+        assertTrue(dump.copy(askedPlugs = true).plugsAsked)
+        assertTrue(dump.copy(facts = dump.facts + ("socket:type2" to "2")).plugsAsked)
     }
 }

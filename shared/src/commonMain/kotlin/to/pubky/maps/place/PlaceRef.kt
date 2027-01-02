@@ -97,6 +97,13 @@ data class PlaceRef(
     /** True when the link only shows part of the map (no name, no search): the map moves, no card. */
     val viewOnly: Boolean get() = pointIsView && name == null && query == null
 
+    /**
+     * True when a missing plug may be said ("Plug not known"): [facts] came from a source that asked for
+     * `socket:*` tags, or hold one. An `amenity` alone is no proof: the Motorhomes layer keeps `amenity` but
+     * never asks for plugs, so its `sanitary_dump_station;charging_station` has no plugs to miss.
+     */
+    internal val plugsAsked: Boolean get() = askedPlugs || facts.keys.any { it.startsWith("socket:") }
+
     /** What the place is called on screen: its name, else the search text, else its coordinates. */
     val title: String
         get() {
