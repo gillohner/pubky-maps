@@ -224,6 +224,16 @@ data class AppSettings(
      * default.
      */
     val guidanceOnLockScreen: Boolean = true,
+    /**
+     * Show and allow reporting speed camera hazards (`speed_camera` typed posts, behind Settings →
+     * Experimental). Off by default; toggled independently in Settings → Local rules.
+     */
+    val hazardSpeedCameras: Boolean = false,
+    /**
+     * Show and allow reporting police hazards (`police` typed posts, behind Settings →
+     * Experimental). Off by default; toggled independently in Settings → Local rules.
+     */
+    val hazardPolice: Boolean = false,
 ) {
     companion object {
         /**

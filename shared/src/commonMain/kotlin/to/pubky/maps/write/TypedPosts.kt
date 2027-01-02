@@ -20,10 +20,62 @@ enum class TypedKind(
 ) {
     Paid("payment"),
     Condition("condition"),
+    Hazard("hazard"),
     Rating("rating"),
     Facts("facts"),
     Found("found"),
 }
+
+private const val HAZARD_HOUR_MS = 3_600_000L
+private const val HAZARD_DAY_MS = 24 * HAZARD_HOUR_MS
+
+/** Kind of temporary road or cycleway hazard reported in a `hazard` typed post. */
+@Serializable
+enum class HazardKind(
+    val key: String,
+    val title: String,
+    val defaultLifetimeMillis: Long,
+) {
+    Accident("accident", "Accident", 4 * HAZARD_HOUR_MS),
+    Closure("closure", "Road closed", 7 * HAZARD_DAY_MS),
+    Roadworks("roadworks", "Roadworks", 7 * HAZARD_DAY_MS),
+    Obstacle("obstacle", "Obstacle", 4 * HAZARD_HOUR_MS),
+    Congestion("congestion", "Traffic jam", HAZARD_HOUR_MS),
+    Ice("ice", "Ice", HAZARD_DAY_MS),
+    Flooding("flooding", "Flooding", HAZARD_DAY_MS),
+    PoorVisibility("poor_visibility", "Poor visibility", 4 * HAZARD_HOUR_MS),
+    Police("police", "Police", 2 * HAZARD_HOUR_MS),
+    SpeedCamera("speed_camera", "Speed camera", 4 * HAZARD_HOUR_MS),
+    Other("other", "Other", HAZARD_DAY_MS),
+    ;
+
+    fun isAllowed(
+        allowSpeedCameras: Boolean,
+        allowPolice: Boolean,
+    ): Boolean =
+        when (this) {
+            SpeedCamera -> allowSpeedCameras
+            Police -> allowPolice
+            else -> true
+        }
+
+    companion object {
+        fun visibleFor(
+            allowSpeedCameras: Boolean,
+            allowPolice: Boolean,
+        ): List<HazardKind> = entries.filter { it.isAllowed(allowSpeedCameras, allowPolice) }
+    }
+}
+
+/** Human-readable default active duration for [hazardType]. */
+fun hazardLifetimeText(hazardType: HazardKind): String =
+    when (hazardType) {
+        HazardKind.Congestion -> "1 hour"
+        HazardKind.Police -> "2 hours"
+        HazardKind.Accident, HazardKind.Obstacle, HazardKind.PoorVisibility, HazardKind.SpeedCamera -> "4 hours"
+        HazardKind.Ice, HazardKind.Flooding, HazardKind.Other -> "24 hours"
+        HazardKind.Closure, HazardKind.Roadworks -> "7 days"
+    }
 
 /** How the user paid (or tried to pay) with Bitcoin. */
 @Serializable
@@ -148,6 +200,16 @@ sealed interface TypedDraft {
     }
 
     @Serializable
+    @SerialName("hazard")
+    data class Hazard(
+        val type: HazardKind,
+        val heading: Int? = null,
+        val note: String? = null,
+    ) : TypedDraft {
+        override val kind get() = TypedKind.Hazard
+    }
+
+    @Serializable
     @SerialName("rating")
     data class Rating(
         /** 1 to 10 half stars (`0.5` to `5` stars). */
@@ -183,6 +245,8 @@ sealed interface TypedDraft {
 
 /** The spec's limits for typed posts, in characters (code points, as the spec counts them). */
 object TypedLimits {
+    const val HAZARD_HEADING_MIN = 0
+    const val HAZARD_HEADING_MAX = 359
     const val NOTE = 280
     const val NAME = 100
     const val RATING_TEXT = 2000
@@ -697,6 +761,12 @@ fun TypedDraft.canPost(): Boolean =
             isValidConditionAbout(about) && fits(note, TypedLimits.NOTE)
         }
 
+        is TypedDraft.Hazard -> {
+            (heading == null || heading in TypedLimits.HAZARD_HEADING_MIN..TypedLimits.HAZARD_HEADING_MAX) &&
+                fits(note, TypedLimits.NOTE) &&
+                (type != HazardKind.Other || !frozenTrim(note ?: "").isEmpty())
+        }
+
         is TypedDraft.Rating -> {
             rating in TypedLimits.RATING_MIN_HALF_STARS..TypedLimits.RATING_MAX_HALF_STARS &&
                 fits(text, TypedLimits.RATING_TEXT)
@@ -740,6 +810,10 @@ fun TypedDraft.trimmed(): TypedDraft =
             copy(about = frozenTrim(about), note = note?.let(::optionalText))
         }
 
+        is TypedDraft.Hazard -> {
+            copy(note = note?.let(::optionalText))
+        }
+
         is TypedDraft.Rating -> {
             copy(text = text?.let(::optionalText))
         }
@@ -774,6 +848,10 @@ fun TypedDraft.summary(): String =
 
         is TypedDraft.Condition -> {
             "${conditionAboutTitle(about)}: ${state.title.lowercase()}" + (note?.let { " · $it" } ?: "")
+        }
+
+        is TypedDraft.Hazard -> {
+            listOfNotNull(type.title, heading?.let { "$it°" }, note).joinToString(" · ")
         }
 
         is TypedDraft.Rating -> {
@@ -820,6 +898,7 @@ val TypedKind.title: String
         when (this) {
             TypedKind.Paid -> "Paid here"
             TypedKind.Condition -> "Condition"
+            TypedKind.Hazard -> "Hazard"
             TypedKind.Rating -> "Rating"
             TypedKind.Facts -> "Facts"
             TypedKind.Found -> "Found"

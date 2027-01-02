@@ -3,6 +3,7 @@ package to.pubky.maps.typed
 import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.ViewTag
 import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.HazardKind
 import to.pubky.maps.write.OwnPostTag
 import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.TypedKind
@@ -241,5 +242,25 @@ class TypedSummaryTest {
         assertFalse(conf.mineStillThere)
         assertEquals(1, conf.stillThereCount)
         assertEquals(listOf(FRIEND), conf.stillThereTaggers)
+    }
+
+    @Test
+    fun activeHazardsKeepAllNonExpiredAndRespectSeparateLocalRules() {
+        val posts =
+            listOf(
+                post(ME, "1", TypedContent.Hazard(HazardKind.Obstacle, 120, "Tree", expiresAt = 20_000), at = 5_000),
+                post(FRIEND, "2", TypedContent.Hazard(HazardKind.Obstacle, null, "Second report", expiresAt = 25_000), at = 6_000),
+                post(FRIEND, "3", TypedContent.Hazard(HazardKind.Ice, null, null, expiresAt = 9_000), at = 4_000),
+                post(FRIEND, "4", TypedContent.Hazard(HazardKind.SpeedCamera, 90, null, expiresAt = 20_000), at = 7_000),
+                post(OTHER, "5", TypedContent.Hazard(HazardKind.Police, null, null, expiresAt = 20_000), at = 8_000),
+            )
+        val none = summarize(posts, now, allowSpeedCameraHazards = false, allowPoliceHazards = false)
+        assertEquals(listOf("6000", "5000"), none.hazards.map { it.at.toString() })
+
+        val camOnly = summarize(posts, now, allowSpeedCameraHazards = true, allowPoliceHazards = false)
+        assertEquals(listOf(HazardKind.SpeedCamera, HazardKind.Obstacle, HazardKind.Obstacle), camOnly.hazards.map { it.type })
+
+        val policeOnly = summarize(posts, now, allowSpeedCameraHazards = false, allowPoliceHazards = true)
+        assertEquals(listOf(HazardKind.Police, HazardKind.Obstacle, HazardKind.Obstacle), policeOnly.hazards.map { it.type })
     }
 }

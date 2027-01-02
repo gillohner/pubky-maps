@@ -57,6 +57,13 @@ import to.pubky.maps.update.UpdateSettingsRows
 import to.pubky.maps.update.UpdatesUiState
 import to.pubky.maps.update.readyToInstall
 
+internal const val HAZARD_SPEED_CAMERAS_TITLE = "Speed camera hazards"
+internal const val HAZARD_SPEED_CAMERAS_ON_SUMMARY = "Shown and offered in hazard posts. Check local traffic laws before reporting."
+internal const val HAZARD_SPEED_CAMERAS_OFF_SUMMARY = "Off: speed camera hazards are hidden and cannot be posted"
+internal const val HAZARD_POLICE_TITLE = "Police hazards"
+internal const val HAZARD_POLICE_ON_SUMMARY = "Shown and offered in hazard posts. Check local traffic laws before reporting."
+internal const val HAZARD_POLICE_OFF_SUMMARY = "Off: police hazards are hidden and cannot be posted"
+
 private const val SOURCE_URL = ServerDefaults.APP_SOURCE_URL
 private const val LICENCE_URL = "$SOURCE_URL/blob/main/LICENSE"
 
@@ -112,6 +119,8 @@ fun SettingsScreen(
     onGuidanceOnLockScreenChange: (Boolean) -> Unit = {},
     onUpdateSettings: (suspend ((AppSettings) -> AppSettings, afterStored: () -> Unit) -> Boolean)? = null,
     settingsStored: Boolean = true,
+    onHazardSpeedCamerasChange: (Boolean) -> Unit = {},
+    onHazardPoliceChange: (Boolean) -> Unit = {},
 ) {
     val openLink = rememberSafeLinkOpener()
     var confirmClear by remember { mutableStateOf(false) }
@@ -275,6 +284,31 @@ fun SettingsScreen(
                         onClick = onOpenCameraRules,
                         icon = AppIcons.Camera,
                     )
+                }
+                if (settings.typedPosts) {
+                    item {
+                        SwitchRow(
+                            title = HAZARD_SPEED_CAMERAS_TITLE,
+                            summary =
+                                if (settings.hazardSpeedCameras) {
+                                    HAZARD_SPEED_CAMERAS_ON_SUMMARY
+                                } else {
+                                    HAZARD_SPEED_CAMERAS_OFF_SUMMARY
+                                },
+                            checked = settings.hazardSpeedCameras,
+                            onCheckedChange = onHazardSpeedCamerasChange,
+                            icon = AppIcons.Camera,
+                        )
+                    }
+                    item {
+                        SwitchRow(
+                            title = HAZARD_POLICE_TITLE,
+                            summary = if (settings.hazardPolice) HAZARD_POLICE_ON_SUMMARY else HAZARD_POLICE_OFF_SUMMARY,
+                            checked = settings.hazardPolice,
+                            onCheckedChange = onHazardPoliceChange,
+                            icon = AppIcons.Warning,
+                        )
+                    }
                 }
                 item { SectionHeader("Servers") }
                 item {

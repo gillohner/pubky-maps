@@ -12,6 +12,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -53,10 +54,12 @@ import to.pubky.maps.place.GeoBox
 import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceTimeZones
+import to.pubky.maps.place.geoUri
 import to.pubky.maps.place.placeTimeZone
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsController
 import to.pubky.maps.routing.GuidanceBackground
+import to.pubky.maps.routing.GuidanceHazardReportUi
 import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
 import to.pubky.maps.routing.GuidedPlaceCardUi
@@ -80,6 +83,7 @@ import to.pubky.maps.search.AlongRouteSearch
 import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.alongRoutePlaceTitle
 import to.pubky.maps.search.formatDistance
+import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SidePanelMinWidth
 import to.pubky.maps.ui.SystemBack
@@ -87,6 +91,13 @@ import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.sidePanelWidth
 import to.pubky.maps.ui.unbrokenFact
+import to.pubky.maps.write.HazardKind
+import to.pubky.maps.write.TypedDraft
+import to.pubky.maps.write.WriteController
+import to.pubky.maps.write.WriteTarget
+import to.pubky.maps.write.canPost
+import to.pubky.maps.write.frozenTrim
+import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -259,6 +270,11 @@ internal fun rememberGuidance(
     snackbarHostState: SnackbarHostState? = null,
     zonesVersion: StateFlow<Int> = PlaceTimeZones.version,
     guidanceBackground: GuidanceBackground? = null,
+    writes: WriteController? = null,
+    typedPosts: Boolean = false,
+    typedPostsGrant: TypedPostsGrant = TypedPostsGrant.Unknown,
+    allowSpeedCameraHazards: Boolean = false,
+    allowPoliceHazards: Boolean = false,
 ): GuidanceUi? {
     val guiding = open?.guiding == true
     val arrived = open?.hasArrived == true
@@ -472,6 +488,122 @@ internal fun rememberGuidance(
         } else {
             null
         }
+    var reportingHazard by rememberSaveable { mutableStateOf(false) }
+    var pickedHazard by rememberSaveable { mutableStateOf<HazardKind?>(null) }
+    var selectingOtherHazard by rememberSaveable { mutableStateOf(false) }
+    var hazardNote by rememberSaveable { mutableStateOf("") }
+    var hazardPointLat by rememberSaveable { mutableStateOf<Double?>(null) }
+    var hazardPointLon by rememberSaveable { mutableStateOf<Double?>(null) }
+    val hazardPoint =
+        if (hazardPointLat != null && hazardPointLon != null) {
+            GeoPoint(hazardPointLat!!, hazardPointLon!!)
+        } else {
+            null
+        }
+    var hazardHeading by rememberSaveable { mutableStateOf<Int?>(null) }
+    var hazardPosting by remember { mutableStateOf(false) }
+    var hazardError by rememberSaveable { mutableStateOf<String?>(null) }
+    val ownState = writes?.own?.collectAsStateWithLifecycle()?.value
+    val canOfferHazardReport = typedPosts && !isTransit && !arrived && writes != null
+    LaunchedEffect(canOfferHazardReport, guiding) {
+        if (!canOfferHazardReport || !guiding) {
+            reportingHazard = false
+            pickedHazard = null
+            selectingOtherHazard = false
+            hazardPointLat = null
+            hazardPointLon = null
+            hazardPosting = false
+            hazardError = null
+        }
+    }
+    LaunchedEffect(allowSpeedCameraHazards, allowPoliceHazards, pickedHazard) {
+        val current = pickedHazard ?: return@LaunchedEffect
+        if (!current.isAllowed(allowSpeedCameraHazards, allowPoliceHazards)) {
+            pickedHazard = null
+        }
+    }
+    val reportPoint = open.position ?: locationState.lastLocation?.point
+    val canPostHazard = ownState?.viewer != null && typedPostsGrant != TypedPostsGrant.NotAllowed
+    val reportHazardUi =
+        if (canOfferHazardReport && reportingHazard && hazardPoint != null) {
+            val pt = hazardPoint
+            val allowedKinds = HazardKind.visibleFor(allowSpeedCameraHazards, allowPoliceHazards)
+            GuidanceHazardReportUi(
+                point = pt,
+                heading = hazardHeading,
+                allowedKinds = allowedKinds,
+                picked = pickedHazard,
+                selectingOther = selectingOtherHazard,
+                note = hazardNote,
+                canPost = canPostHazard,
+                posting = hazardPosting,
+                postError = hazardError,
+                onPickKind = { kind ->
+                    hazardError = null
+                    if (kind == HazardKind.Other) {
+                        selectingOtherHazard = true
+                        pickedHazard = null
+                    } else {
+                        selectingOtherHazard = false
+                        hazardNote = ""
+                        pickedHazard = kind
+                    }
+                },
+                onNoteChange = {
+                    hazardError = null
+                    hazardNote = it
+                },
+                onConfirmOther = {
+                    val cleanNote = frozenTrim(hazardNote)
+                    if (cleanNote.isNotEmpty() && TypedDraft.Hazard(HazardKind.Other, hazardHeading, cleanNote).canPost()) {
+                        hazardError = null
+                        pickedHazard = HazardKind.Other
+                    }
+                },
+                onBackToPicker = {
+                    hazardError = null
+                    pickedHazard = null
+                },
+                onPost = {
+                    val picked = pickedHazard ?: return@GuidanceHazardReportUi
+                    if (hazardPosting || !canPostHazard) return@GuidanceHazardReportUi
+                    val draft = TypedDraft.Hazard(picked, hazardHeading, frozenTrim(hazardNote).ifEmpty { null })
+                    if (!draft.canPost()) {
+                        hazardError = "Check the hazard details and try again."
+                        return@GuidanceHazardReportUi
+                    }
+                    hazardError = null
+                    hazardPosting = true
+                    val uri = geoUri(pt)
+                    writes.typedPost(WriteTarget(uri, uri, pt), draft) { built ->
+                        hazardPosting = false
+                        if (built) {
+                            reportingHazard = false
+                            pickedHazard = null
+                            selectingOtherHazard = false
+                            hazardNote = ""
+                            hazardPointLat = null
+                            hazardPointLon = null
+                            hazardError = null
+                        } else {
+                            hazardError = "Could not post the hazard right now."
+                        }
+                    }
+                },
+                onDismiss = {
+                    if (!hazardPosting) {
+                        reportingHazard = false
+                        pickedHazard = null
+                        selectingOtherHazard = false
+                        hazardPointLat = null
+                        hazardPointLon = null
+                        hazardError = null
+                    }
+                },
+            )
+        } else {
+            null
+        }
     return GuidanceUi(
         directions = open,
         placeName = placeName,
@@ -517,6 +649,26 @@ internal fun rememberGuidance(
                     null
                 }
             },
+        onReportHazard =
+            if (canOfferHazardReport && reportPoint != null) {
+                {
+                    hazardPointLat = reportPoint.lat
+                    hazardPointLon = reportPoint.lon
+                    hazardHeading =
+                        open.progress
+                            ?.ahead
+                            ?.takeIf { it.isFinite() }
+                            ?.let { ((it.roundToInt() % 360) + 360) % 360 }
+                    pickedHazard = null
+                    selectingOtherHazard = false
+                    hazardNote = ""
+                    hazardError = null
+                    reportingHazard = true
+                }
+            } else {
+                null
+            },
+        reportHazard = reportHazardUi,
     )
 }
 

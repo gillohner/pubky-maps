@@ -877,6 +877,8 @@ fun AppNavigation(
                     writes,
                     photoLocationsPublic,
                     settings.typedPosts,
+                    settings.hazardSpeedCameras,
+                    settings.hazardPolice,
                     grant,
                     navController,
                     shownCollectionUri,
@@ -897,6 +899,8 @@ fun AppNavigation(
                         onOpenSaved = writes?.let { { navController.open(SavedDestination()) } },
                         typedPosts = settings.typedPosts,
                         typedPostsGrant = grant,
+                        hazardSpeedCameras = settings.hazardSpeedCameras,
+                        hazardPolice = settings.hazardPolice,
                         collectionMap =
                             writes?.let {
                                 CollectionMapConfig(
@@ -1178,6 +1182,8 @@ fun AppNavigation(
                 onOpenMushroomPickingBans = { navController.open(MushroomPickingBansDestination) },
                 onOpenCameraRules = { navController.open(CameraRulesDestination) },
                 onGuidanceOnLockScreenChange = { on -> update { it.copy(guidanceOnLockScreen = on) } },
+                onHazardSpeedCamerasChange = { on -> update { it.copy(hazardSpeedCameras = on) } },
+                onHazardPoliceChange = { on -> update { it.copy(hazardPolice = on) } },
                 onUpdateSettings = { transform, afterStored ->
                     val result = CompletableDeferred<Boolean>()
                     appScope.launch {
@@ -1348,6 +1354,8 @@ fun AppNavigation(
                                 placeFacts = shown?.card?.facts?.takeIf { it.isNotEmpty() } ?: shown?.keptDetails?.facts.orEmpty(),
                                 initialKind = if (intent == WriteIntent.AddLink) TypedKind.Facts else TypedKind.Paid,
                                 focusLink = intent == WriteIntent.AddLink,
+                                allowSpeedCameraHazards = settings.hazardSpeedCameras,
+                                allowPoliceHazards = settings.hazardPolice,
                             )
                         }
                     }

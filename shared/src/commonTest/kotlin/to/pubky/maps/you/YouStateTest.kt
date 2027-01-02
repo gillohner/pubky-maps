@@ -18,6 +18,7 @@ import to.pubky.maps.routing.TravelMode
 import to.pubky.maps.typed.TypedContent
 import to.pubky.maps.typed.TypedPostView
 import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.HazardKind
 import to.pubky.maps.write.Kept
 import to.pubky.maps.write.OwnData
 import to.pubky.maps.write.OwnList
@@ -363,6 +364,13 @@ class YouStateTest {
                     content = TypedContent.Condition("amenity=bench", ConditionIs.Broken, expiresAt = 999L),
                 ),
                 TypedPostView(
+                    uri = "pubky://$pk/pub/maps/v1/posts/haz1",
+                    author = pk,
+                    createdAt = 320L,
+                    parent = cafe,
+                    content = TypedContent.Hazard(HazardKind.Obstacle, heading = 120, note = "Branch", expiresAt = 999L),
+                ),
+                TypedPostView(
                     uri = "pubky://$pk/pub/maps/v1/posts/found1",
                     author = pk,
                     createdAt = 300L,
@@ -403,11 +411,11 @@ class YouStateTest {
                 typedIndex = indexed,
             )
         assertEquals(
-            listOf(null, TypedKind.Paid, TypedKind.Condition, TypedKind.Found, TypedKind.Facts, TypedKind.Rating),
+            listOf(null, TypedKind.Paid, TypedKind.Condition, TypedKind.Hazard, TypedKind.Found, TypedKind.Facts, TypedKind.Rating),
             onState.posts.map { it.typedKind },
         )
-        assertEquals(listOf(true, true, true, true, true, true), onState.posts.map { it.canDelete })
-        assertEquals(listOf(false, true, true, true, true, false), onState.posts.map { it.isMapsTyped })
+        assertEquals(listOf(true, true, true, true, true, true, true), onState.posts.map { it.canDelete })
+        assertEquals(listOf(false, true, true, true, true, true, false), onState.posts.map { it.isMapsTyped })
         val notAllowedState =
             youUiState(
                 account = account.copy(typedPostsGranted = false),
@@ -416,8 +424,8 @@ class YouStateTest {
                 settings = AppSettings(typedPosts = true),
                 typedIndex = indexed,
             )
-        assertEquals(listOf(true, false, false, false, false, true), notAllowedState.posts.map { it.canDelete })
-        assertEquals(listOf(true, false, false, false, false, false), onState.posts.map { it.canEdit })
+        assertEquals(listOf(true, false, false, false, false, false, true), notAllowedState.posts.map { it.canDelete })
+        assertEquals(listOf(true, false, false, false, false, false, false), onState.posts.map { it.canEdit })
 
         val offState =
             youUiState(
@@ -438,14 +446,16 @@ class YouStateTest {
                 YouPostItem(cafe, "Cafe", "★ 4", 2L, typedKind = TypedKind.Rating),
                 YouPostItem(cafe, "Cafe", "Paid", 3L, typedKind = TypedKind.Paid),
                 YouPostItem(cafe, "Cafe", "OK", 4L, typedKind = TypedKind.Condition),
-                YouPostItem(cafe, "Cafe", "Facts", 5L, typedKind = TypedKind.Facts),
-                YouPostItem(cafe, "Cafe", "Found", 6L, typedKind = TypedKind.Found),
+                YouPostItem(cafe, "Cafe", "Obstacle", 5L, typedKind = TypedKind.Hazard),
+                YouPostItem(cafe, "Cafe", "Facts", 6L, typedKind = TypedKind.Facts),
+                YouPostItem(cafe, "Cafe", "Found", 7L, typedKind = TypedKind.Found),
             )
-        assertEquals(6, sample.count { PostsFilter.All.matches(it) })
+        assertEquals(7, sample.count { PostsFilter.All.matches(it) })
         assertEquals(listOf("Note"), sample.filter { PostsFilter.Posts.matches(it) }.map { it.text })
         assertEquals(listOf("★ 4"), sample.filter { PostsFilter.Ratings.matches(it) }.map { it.text })
         assertEquals(listOf("Paid"), sample.filter { PostsFilter.Payments.matches(it) }.map { it.text })
         assertEquals(listOf("OK"), sample.filter { PostsFilter.Conditions.matches(it) }.map { it.text })
+        assertEquals(listOf("Obstacle"), sample.filter { PostsFilter.Hazards.matches(it) }.map { it.text })
         assertEquals(listOf("Facts"), sample.filter { PostsFilter.Facts.matches(it) }.map { it.text })
         assertEquals(listOf("Found"), sample.filter { PostsFilter.Finds.matches(it) }.map { it.text })
     }

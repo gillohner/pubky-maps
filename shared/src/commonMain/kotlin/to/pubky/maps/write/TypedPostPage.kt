@@ -78,6 +78,9 @@ data class TypedForm(
     val about: String = "",
     val state: ConditionIs = ConditionIs.Ok,
     val conditionNote: String = "",
+    val hazardType: HazardKind = HazardKind.Accident,
+    val hazardHeading: String = "",
+    val hazardNote: String = "",
     /** 0 = none, 1..10 = half stars (`0.5`..`5.0` stars). */
     val rating: Int = 0,
     val ratingText: String = "",
@@ -94,8 +97,12 @@ data class TypedForm(
     /** Null: the place's default ([FoundChoices.default]). */
     val found: FoundChoice? = null,
 ) {
-    /** The post of [kind], or null while a numeric field or place choice is invalid. */
-    fun draft(choices: FoundChoices): TypedDraft? =
+    /** The post of [kind], or null while a numeric field, place choice or disallowed hazard type is invalid. */
+    fun draft(
+        choices: FoundChoices,
+        allowSpeedCameraHazards: Boolean = false,
+        allowPoliceHazards: Boolean = false,
+    ): TypedDraft? =
         when (kind) {
             TypedKind.Paid -> {
                 TypedDraft.Paid(
@@ -110,6 +117,26 @@ data class TypedForm(
                     about = about,
                     state = state,
                     note = conditionNote.takeIf { it.isNotBlank() },
+                )
+            }
+
+            TypedKind.Hazard -> {
+                if (!hazardType.isAllowed(allowSpeedCameraHazards, allowPoliceHazards)) return null
+                val trimmedHeading = hazardHeading.trim()
+                val parsedHeading =
+                    if (trimmedHeading.isEmpty()) {
+                        null
+                    } else {
+                        val value = trimmedHeading.toIntOrNull()
+                        if (value == null || value !in TypedLimits.HAZARD_HEADING_MIN..TypedLimits.HAZARD_HEADING_MAX) {
+                            return null
+                        }
+                        value
+                    }
+                TypedDraft.Hazard(
+                    type = hazardType,
+                    heading = parsedHeading,
+                    note = hazardNote.takeIf { it.isNotBlank() },
                 )
             }
 
@@ -226,9 +253,9 @@ internal fun twoDecimals(value: Double): String {
 }
 
 /**
- * Add a typed post (experimental) about a place: pick a kind (Paid here, Condition, Rating, Facts,
- * Found) and fill in its fields. Public, as a reply to the place. With [grant]
- * [TypedPostsGrant.NotAllowed], the four `maps` kinds (`/pub/maps/v1/posts/`) ask for a new
+ * Add a typed post (experimental) about a place: pick a kind (Paid here, Condition, Hazard, Rating,
+ * Facts, Found) and fill in its fields. Public, as a reply to the place. With [grant]
+ * [TypedPostsGrant.NotAllowed], the `maps` kinds (`/pub/maps/v1/posts/`) ask for a new
  * sign-in ([onSignInAgain]); social `Rating` posts (`/pub/social/v1/posts/`) stay available.
  */
 @Composable
@@ -246,8 +273,19 @@ fun TypedPostPage(
     snackbarHostState: SnackbarHostState? = null,
     posting: Boolean = false,
     focusLink: Boolean = false,
+    allowSpeedCameraHazards: Boolean = false,
+    allowPoliceHazards: Boolean = false,
 ) {
-    val draft = form.draft(choices)
+    val allowedHazardType = form.hazardType.takeIf { it.isAllowed(allowSpeedCameraHazards, allowPoliceHazards) }
+    val effectiveForm =
+        if (form.kind == TypedKind.Hazard &&
+            allowedHazardType == null
+        ) {
+            form.copy(hazardType = HazardKind.Accident)
+        } else {
+            form
+        }
+    val draft = effectiveForm.draft(choices, allowSpeedCameraHazards, allowPoliceHazards)
     val needsMapsGrant = form.kind != TypedKind.Rating && grant == TypedPostsGrant.NotAllowed
     WritePage(title = "Add a typed post", place = placeName, onClose = onClose, snackbarHostState = snackbarHostState, action = {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -274,12 +312,13 @@ fun TypedPostPage(
                 }
             }
         }
-        when (form.kind) {
-            TypedKind.Paid -> PaidFields(form, onFormChange)
-            TypedKind.Condition -> ConditionFields(form, onFormChange)
-            TypedKind.Rating -> RatingFields(form, onFormChange)
-            TypedKind.Facts -> FactsFields(form, onFormChange, factQuestions, focusLink = focusLink)
-            TypedKind.Found -> FoundFields(form, onFormChange, choices)
+        when (effectiveForm.kind) {
+            TypedKind.Paid -> PaidFields(effectiveForm, onFormChange)
+            TypedKind.Condition -> ConditionFields(effectiveForm, onFormChange)
+            TypedKind.Hazard -> HazardFields(effectiveForm, onFormChange, allowSpeedCameraHazards, allowPoliceHazards)
+            TypedKind.Rating -> RatingFields(effectiveForm, onFormChange)
+            TypedKind.Facts -> FactsFields(effectiveForm, onFormChange, factQuestions, focusLink = focusLink)
+            TypedKind.Found -> FoundFields(effectiveForm, onFormChange, choices)
         }
         NoteText("Experimental: a typed post is public on your homeserver, as a reply to this place. Its format may change.")
     }
@@ -352,6 +391,41 @@ private fun ConditionFields(
             "Pick what to report; shown as current for 3 to 30 days, then as past."
         },
     )
+}
+
+@Composable
+private fun HazardFields(
+    form: TypedForm,
+    onFormChange: (TypedForm) -> Unit,
+    allowSpeedCameraHazards: Boolean,
+    allowPoliceHazards: Boolean,
+) {
+    val options = HazardKind.visibleFor(allowSpeedCameraHazards, allowPoliceHazards)
+    val selected = form.hazardType.takeIf { it in options } ?: HazardKind.Accident
+    WriteSection("Hazard") {
+        ChipRow(options, selected, { it.title }) { onFormChange(form.copy(hazardType = it)) }
+    }
+    val trimmedHeading = form.hazardHeading.trim()
+    val parsedHeading = trimmedHeading.toIntOrNull()
+    val headingError =
+        trimmedHeading.isNotEmpty() &&
+            (parsedHeading == null || parsedHeading !in TypedLimits.HAZARD_HEADING_MIN..TypedLimits.HAZARD_HEADING_MAX)
+    OutlinedSingleLineField(
+        value = form.hazardHeading,
+        onValueChange = { next -> onFormChange(form.copy(hazardHeading = next.filter(Char::isDigit).take(3))) },
+        label = { Text("Heading (0–359°, optional)") },
+        supportingText = { Text(if (headingError) "Enter 0 to 359 degrees." else "Leave blank for both directions.") },
+        isError = headingError,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth().floatingLabelClearance("Heading (0–359°, optional)"),
+    )
+    LimitedField(
+        form.hazardNote,
+        { onFormChange(form.copy(hazardNote = it)) },
+        if (selected == HazardKind.Other) "Note (required for Other)" else "Note (optional)",
+        TypedLimits.NOTE,
+    )
+    NoteText("Active on the map for ${hazardLifetimeText(selected)}, then expires.")
 }
 
 @Composable
@@ -759,6 +833,8 @@ fun TypedPostRoute(
     placeFacts: Map<String, String> = emptyMap(),
     initialKind: TypedKind = TypedKind.Paid,
     focusLink: Boolean = false,
+    allowSpeedCameraHazards: Boolean = false,
+    allowPoliceHazards: Boolean = false,
 ) {
     val today =
         Clock.System
@@ -775,6 +851,11 @@ fun TypedPostRoute(
             ),
         )
     }
+    LaunchedEffect(allowSpeedCameraHazards, allowPoliceHazards, form.hazardType) {
+        if (!form.hazardType.isAllowed(allowSpeedCameraHazards, allowPoliceHazards)) {
+            form = form.copy(hazardType = HazardKind.Accident)
+        }
+    }
     var posting by remember { mutableStateOf(false) }
     val currentOnClose by rememberUpdatedState(onClose)
     val snackbars = remember { SnackbarHostState() }
@@ -790,7 +871,7 @@ fun TypedPostRoute(
         grant = grant,
         onPost = {
             if (posting) return@TypedPostPage
-            val draft = form.draft(choices)
+            val draft = form.draft(choices, allowSpeedCameraHazards, allowPoliceHazards)
             val needsMapsGrant = form.kind != TypedKind.Rating && grant == TypedPostsGrant.NotAllowed
             if (draft != null && draft.canPost() && !needsMapsGrant) {
                 posting = true
@@ -807,5 +888,7 @@ fun TypedPostRoute(
         snackbarHostState = snackbars,
         posting = posting,
         focusLink = focusLink,
+        allowSpeedCameraHazards = allowSpeedCameraHazards,
+        allowPoliceHazards = allowPoliceHazards,
     )
 }

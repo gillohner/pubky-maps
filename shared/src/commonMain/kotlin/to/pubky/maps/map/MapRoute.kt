@@ -463,6 +463,8 @@ data class MapWriteConfig(
     val onOpenSaved: (() -> Unit)? = null,
     val typedPosts: Boolean = false,
     val typedPostsGrant: TypedPostsGrant = TypedPostsGrant.Unknown,
+    val hazardSpeedCameras: Boolean = false,
+    val hazardPolice: Boolean = false,
     val collectionMap: CollectionMapConfig? = null,
     val onUserLocation: (GeoPoint?) -> Unit = {},
     val onEditOsmPlace: ((OsmEditTarget) -> Unit)? = null,
@@ -2299,6 +2301,8 @@ fun rememberPlacePage(
     offlineMode: Boolean,
     nexusServers: List<String> = emptyList(),
     departureRun: DepartureRunSlotConfig? = null,
+    hazardSpeedCameras: Boolean = false,
+    hazardPolice: Boolean = false,
     onSheetMoved: () -> Unit,
 ): PlacePageSlot? {
     val currentPlaceUri by rememberUpdatedState(shown?.place?.uri)
@@ -2480,6 +2484,8 @@ fun rememberPlacePage(
             own,
             context.nowMillis,
             typedPostsGrant,
+            hazardSpeedCameras = hazardSpeedCameras,
+            hazardPolice = hazardPolice,
         )
     val actions =
         PlacePageActions(
@@ -2753,6 +2759,8 @@ private fun rememberTypedPlace(
     own: OwnData?,
     nowMillis: Long,
     grant: TypedPostsGrant,
+    hazardSpeedCameras: Boolean = false,
+    hazardPolice: Boolean = false,
 ): TypedPlaceUi? {
     val normalize: (String) -> String = { link -> writes?.normalize(link) ?: link }
     // In the controller's order, the place's own link first: Nexus is asked about the first three.
@@ -2827,6 +2835,8 @@ private fun rememberTypedPlace(
         target,
         grant,
         writes,
+        hazardSpeedCameras,
+        hazardPolice,
     ) {
         typedPlaceUi(
             links = links,
@@ -2860,6 +2870,8 @@ private fun rememberTypedPlace(
                 } else {
                     null
                 },
+            allowSpeedCameraHazards = hazardSpeedCameras,
+            allowPoliceHazards = hazardPolice,
             onDelete = { uri -> writes?.deleteTypedPost(target, uri) },
         )
     }

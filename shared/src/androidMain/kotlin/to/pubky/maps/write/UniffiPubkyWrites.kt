@@ -11,6 +11,7 @@ import to.pubky.maps.core.CollectionItem
 import to.pubky.maps.core.ConditionState
 import to.pubky.maps.core.CoreException
 import to.pubky.maps.core.FoundSpot
+import to.pubky.maps.core.HazardType
 import to.pubky.maps.core.ListOptions
 import to.pubky.maps.core.NewPhoto
 import to.pubky.maps.core.OwnCollection
@@ -399,6 +400,15 @@ internal fun TypedDraft.toCore(): TypedPostDraft =
             TypedPostDraft.Condition(about, state.toCore(), note, expiresAtMs = null)
         }
 
+        is TypedDraft.Hazard -> {
+            TypedPostDraft.Hazard(
+                hazardType = type.toCore(),
+                heading = heading?.toUShort(),
+                note = note,
+                expiresAtMs = null,
+            )
+        }
+
         is TypedDraft.Rating -> {
             TypedPostDraft.Rating(rating.coerceIn(0, 255).toUByte(), text)
         }
@@ -443,6 +453,21 @@ internal fun ConditionIs.toCore(): ConditionState =
         ConditionIs.Muddy -> ConditionState.MUDDY
         ConditionIs.Icy -> ConditionState.ICY
         ConditionIs.Snow -> ConditionState.SNOW
+    }
+
+internal fun HazardKind.toCore(): HazardType =
+    when (this) {
+        HazardKind.Accident -> HazardType.ACCIDENT
+        HazardKind.Closure -> HazardType.CLOSURE
+        HazardKind.Roadworks -> HazardType.ROADWORKS
+        HazardKind.Obstacle -> HazardType.OBSTACLE
+        HazardKind.Congestion -> HazardType.CONGESTION
+        HazardKind.Ice -> HazardType.ICE
+        HazardKind.Flooding -> HazardType.FLOODING
+        HazardKind.PoorVisibility -> HazardType.POOR_VISIBILITY
+        HazardKind.Police -> HazardType.POLICE
+        HazardKind.SpeedCamera -> HazardType.SPEED_CAMERA
+        HazardKind.Other -> HazardType.OTHER
     }
 
 internal fun PrivateRouteDraft.toCore(): CorePrivateRouteDraft =

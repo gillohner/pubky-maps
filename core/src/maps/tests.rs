@@ -33,6 +33,12 @@ fn every_kind_builds_under_its_folder_and_reads_back() {
             note: Some("  Tap is off ".into()),
             expires_at_ms: None,
         },
+        TypedPostDraft::Hazard {
+            hazard_type: HazardType::Obstacle,
+            heading: Some(120),
+            note: Some("  Fallen branch ".into()),
+            expires_at_ms: None,
+        },
         TypedPostDraft::Found {
             scientific_name: "Cantharellus cibarius".into(),
             vernacular_name: Some("Chanterelle".into()),
@@ -107,6 +113,26 @@ fn every_kind_builds_under_its_folder_and_reads_back() {
                 let lifetime = expires_at_ms - post.created_at_ms;
                 let week = condition_default_lifetime_ms(about);
                 assert!((lifetime - week).abs() < 60_000, "{lifetime}");
+            }
+            (
+                TypedPostDraft::Hazard {
+                    hazard_type,
+                    heading,
+                    ..
+                },
+                TypedPostContent::Hazard {
+                    hazard_type: read_type,
+                    heading: read_heading,
+                    note,
+                    expires_at_ms,
+                },
+            ) => {
+                assert_eq!(read_type, hazard_type);
+                assert_eq!(read_heading, heading);
+                assert_eq!(note.as_deref(), Some("Fallen branch"));
+                let lifetime = expires_at_ms - post.created_at_ms;
+                let expected = hazard_default_lifetime_ms(hazard_type);
+                assert!((lifetime - expected).abs() < 60_000, "{lifetime}");
             }
             (
                 TypedPostDraft::Found { .. },
@@ -344,6 +370,24 @@ fn the_specs_rules_refuse_bad_drafts() {
     assert!(refused(TypedPostDraft::Condition {
         about: "amenity=bench".into(),
         state: ConditionState::Broken,
+        note: Some("x".repeat(281)),
+        expires_at_ms: None,
+    }));
+    assert!(refused(TypedPostDraft::Hazard {
+        hazard_type: HazardType::Other,
+        heading: None,
+        note: Some("   ".into()),
+        expires_at_ms: None,
+    }));
+    assert!(refused(TypedPostDraft::Hazard {
+        hazard_type: HazardType::Ice,
+        heading: Some(360),
+        note: None,
+        expires_at_ms: None,
+    }));
+    assert!(refused(TypedPostDraft::Hazard {
+        hazard_type: HazardType::Police,
+        heading: None,
         note: Some("x".repeat(281)),
         expires_at_ms: None,
     }));

@@ -42,6 +42,7 @@ import to.pubky.maps.routing.AlongRouteTilesSheet
 import to.pubky.maps.routing.CameraWarningStrip
 import to.pubky.maps.routing.GuidanceBanner
 import to.pubky.maps.routing.GuidanceBar
+import to.pubky.maps.routing.GuidanceHazardDialog
 import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceStopsCard
 import to.pubky.maps.routing.GuidanceUi
@@ -266,6 +267,11 @@ fun GuidanceOverlay(
         ) {
             if (searchUi != null) {
                 AlongRouteTilesSheet(searchUi, active = tilesVisible)
+            }
+        }
+        if (guiding) {
+            ui.reportHazard?.let { report ->
+                GuidanceHazardDialog(report)
             }
         }
     }

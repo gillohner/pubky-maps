@@ -102,6 +102,7 @@ class SatelliteOverlayTest {
                 StyleLayerRef(null, null, "${TILE_LAYER_PREFIX}transit", "raster"),
                 StyleLayerRef(null, null, "${CONDITION_LAYER_PREFIX}ok", "circle"),
                 StyleLayerRef(null, null, "${CONDITION_LAYER_PREFIX}problem", "circle"),
+                StyleLayerRef(null, null, HAZARD_LAYER_ID, "circle"),
             )
         for (layer in realAppLayers) {
             assertTrue(isAppMapLayer(layer.id), "expected app layer to be skipped: ${layer.id}")

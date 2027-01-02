@@ -45,6 +45,7 @@ import to.pubky.maps.write.ConditionIs
 import to.pubky.maps.write.FactLinkKind
 import to.pubky.maps.write.FoundChoice
 import to.pubky.maps.write.FoundChoices
+import to.pubky.maps.write.HazardKind
 import to.pubky.maps.write.OwnPlace
 import to.pubky.maps.write.OwnPostTag
 import to.pubky.maps.write.OwnTypedPost
@@ -70,7 +71,7 @@ class TypedPostsScreenshotTest {
         Tablet(1280, 800),
 
         /** A phone as tall as a place page with its Typed posts section. */
-        TallPhone(412, 1700),
+        TallPhone(412, 1950),
     }
 
     private fun capture(
@@ -143,6 +144,13 @@ class TypedPostsScreenshotTest {
             about = "amenity=toilets",
             state = ConditionIs.Closed,
             conditionNote = "Locked after 22:00",
+        )
+    private val hazard =
+        TypedForm(
+            kind = TypedKind.Hazard,
+            hazardType = HazardKind.Obstacle,
+            hazardHeading = "120",
+            hazardNote = "Fallen branch",
         )
     private val rating = TypedForm(kind = TypedKind.Rating, rating = 9, ratingText = "Good coffee, they take Lightning.")
     private val facts =
@@ -277,6 +285,13 @@ class TypedPostsScreenshotTest {
                                         embed = "https://www.wikidata.org/wiki/Q188749",
                                     ),
                             ),
+                            TypedPostView(
+                                "pubky://$anna/pub/maps/v1/posts/0034GTJ9NFM07",
+                                anna,
+                                now - hour,
+                                osm,
+                                content = TypedContent.Hazard(HazardKind.Obstacle, 120, "Fallen branch", now + 3 * hour),
+                            ),
                         ),
                     own = own.typedPosts,
                     deleted = emptySet(),
@@ -396,6 +411,17 @@ class TypedPostsScreenshotTest {
 
     @Test
     fun conditionLargeFontPhoneLight() = capture("typed-post-condition", Device.Phone, dark = false, largeFont = true) { Page(condition) }
+
+    @Test fun hazardPhoneLight() = capture("typed-post-hazard", Device.Phone, dark = false) { Page(hazard) }
+
+    @Test fun hazardPhoneDark() = capture("typed-post-hazard", Device.Phone, dark = true) { Page(hazard) }
+
+    @Test fun hazardTabletLight() = capture("typed-post-hazard", Device.Tablet, dark = false) { Page(hazard) }
+
+    @Test fun hazardTabletDark() = capture("typed-post-hazard", Device.Tablet, dark = true) { Page(hazard) }
+
+    @Test
+    fun hazardLargeFontPhoneLight() = capture("typed-post-hazard", Device.Phone, dark = false, largeFont = true) { Page(hazard) }
 
     @Test fun ratingPhoneLight() = capture("typed-post-rating", Device.Phone, dark = false) { Page(rating) }
 

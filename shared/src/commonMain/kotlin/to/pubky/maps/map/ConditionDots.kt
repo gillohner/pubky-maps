@@ -17,8 +17,10 @@ import org.maplibre.spatialk.geojson.FeatureCollection
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.typed.ConditionDot
+import to.pubky.maps.typed.HazardDot
 import to.pubky.maps.typed.TypedServices
 import to.pubky.maps.typed.conditionDots
+import to.pubky.maps.typed.hazardDots
 import to.pubky.maps.typed.mergeTypedPosts
 import to.pubky.maps.typed.sentViews
 import to.pubky.maps.ui.MapColors
@@ -109,4 +111,71 @@ internal fun TypedConditionDots(
             ) { link -> writes?.normalize(link) ?: link }
         }
     if (dots.isNotEmpty()) ConditionDots(dots, onSelect)
+}
+
+internal const val HAZARD_LAYER_ID = "typed-hazards"
+
+internal fun hazardDotFeatures(dots: List<HazardDot>): FeatureCollection<Point, JsonObject> =
+    FeatureCollection(
+        dots.map { dot ->
+            Feature(
+                geometry = Point(Position(longitude = dot.point.lon, latitude = dot.point.lat)),
+                properties = JsonObject(mapOf(tapKeyProperty(dot.place))),
+            )
+        },
+    )
+
+@Composable
+internal fun HazardDots(
+    dots: List<HazardDot>,
+    onSelect: (HazardDot) -> Unit,
+) {
+    val features = remember(dots) { hazardDotFeatures(dots) }
+    val source = rememberGeoJsonSource(GeoJsonData.Features(features))
+    CircleLayer(
+        id = HAZARD_LAYER_ID,
+        source = source,
+        radius = const(7.dp),
+        color = const(MapColors.HazardDot),
+        strokeColor = const(Color.White),
+        strokeWidth = const(2.dp),
+        onClick = { clicked ->
+            val dot = tappedItem(clicked.map { it.properties }, dots) { it.place }
+            if (dot != null) {
+                onSelect(dot)
+                ClickResult.Consume
+            } else {
+                ClickResult.Pass
+            }
+        },
+    )
+}
+
+/**
+ * Active (non-expired) hazards from the app index and the user's own sent ones, composed only while
+ * typed posts are on, and respecting Settings → Local rules switches for speed cameras and police.
+ */
+@Composable
+internal fun TypedHazardDots(
+    typed: TypedServices,
+    writes: WriteController?,
+    allowSpeedCameras: Boolean,
+    allowPolice: Boolean,
+    onSelect: (HazardDot) -> Unit,
+) {
+    val index by typed.index.state.collectAsStateWithLifecycle()
+    val own = writes?.own?.collectAsStateWithLifecycle()?.value
+    val minute by remember { minuteClock() }.collectAsStateWithLifecycle(Clock.System.now())
+    val dots =
+        remember(index.posts, own?.points, own?.typedPosts, own?.deletedTypedPosts, own?.viewer, minute, allowSpeedCameras, allowPolice) {
+            val sent = own?.viewer?.let { viewer -> sentViews(own.typedPosts, viewer) }.orEmpty()
+            hazardDots(
+                posts = mergeTypedPosts(index.posts, sent, emptyList(), own?.deletedTypedPosts.orEmpty()),
+                now = minute.toEpochMilliseconds(),
+                points = own?.points.orEmpty(),
+                allowSpeedCameras = allowSpeedCameras,
+                allowPolice = allowPolice,
+            ) { link -> writes?.normalize(link) ?: link }
+        }
+    if (dots.isNotEmpty()) HazardDots(dots, onSelect)
 }

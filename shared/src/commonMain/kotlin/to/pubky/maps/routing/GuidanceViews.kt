@@ -24,13 +24,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,8 +66,10 @@ import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.PositionTrouble
 import to.pubky.maps.place.PlaceClock
+import to.pubky.maps.place.geoUri
 import to.pubky.maps.search.AlongRoutePlace
 import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.AlongRouteTile
@@ -83,6 +88,15 @@ import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.floatingLabelClearance
+import to.pubky.maps.write.HazardKind
+import to.pubky.maps.write.TypedDraft
+import to.pubky.maps.write.TypedLimits
+import to.pubky.maps.write.codePointCount
+import to.pubky.maps.write.frozenTrim
+import to.pubky.maps.write.hasNoDisallowedControl
+import to.pubky.maps.write.hazardLifetimeText
+import to.pubky.maps.write.summary
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -155,6 +169,32 @@ data class GuidanceUi(
     val positionTrouble: PositionTrouble? = null,
     /** Opens the setting that helps with [positionTrouble]; null when none does or the phone cannot open it. */
     val onFixPosition: (() -> Unit)? = null,
+    /** Opens the in-drive hazard report dialog (behind Settings → Experimental); null hides the button. */
+    val onReportHazard: (() -> Unit)? = null,
+    /** Active in-drive hazard report state (picker or privacy confirmation dialog); null when closed. */
+    val reportHazard: GuidanceHazardReportUi? = null,
+)
+
+/**
+ * In-drive hazard report dialog state: picking a hazard kind ([picked] null) and confirming the
+ * public post before sending ([picked] non-null).
+ */
+data class GuidanceHazardReportUi(
+    val point: GeoPoint,
+    val heading: Int? = null,
+    val allowedKinds: List<HazardKind>,
+    val picked: HazardKind? = null,
+    val selectingOther: Boolean = false,
+    val note: String = "",
+    val canPost: Boolean = false,
+    val posting: Boolean = false,
+    val postError: String? = null,
+    val onPickKind: (HazardKind) -> Unit,
+    val onNoteChange: (String) -> Unit,
+    val onConfirmOther: () -> Unit,
+    val onBackToPicker: () -> Unit,
+    val onPost: () -> Unit,
+    val onDismiss: () -> Unit,
 )
 
 /** The banner's button that asks for a new route. */
@@ -705,7 +745,16 @@ fun GuidanceBar(
                     }
                 },
                 // Tonal: an outlined button's line hardly shows on the bar in dark.
-                action = { FilledTonalButton(onClick = ui.onEnd) { Text("End") } },
+                action = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        ui.onReportHazard?.let { reportHazard ->
+                            IconButton(onClick = reportHazard) {
+                                Icon(AppIcons.Warning, contentDescription = "Report hazard")
+                            }
+                        }
+                        FilledTonalButton(onClick = ui.onEnd) { Text("End") }
+                    }
+                },
                 modifier = Modifier.padding(start = Space.lg, end = Space.md, top = Space.md, bottom = Space.md),
             )
             if (renderStops && showStops && !expanded && stopsAhead.isNotEmpty()) {
@@ -1178,5 +1227,125 @@ fun CameraWarningStrip(
                 }
             }
         }
+    }
+}
+
+/**
+ * In-drive hazard report dialog: first picks a hazard kind (never posting automatically), then asks
+ * before sending the public post with the exact coordinates, heading and lifetime.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun GuidanceHazardDialog(ui: GuidanceHazardReportUi) {
+    SystemBack {
+        when {
+            ui.picked != null && ui.canPost && !ui.posting -> ui.onBackToPicker()
+            !ui.posting -> ui.onDismiss()
+        }
+    }
+    val picked = ui.picked
+    if (picked == null) {
+        val trimmedNote = frozenTrim(ui.note)
+        val noteCount = codePointCount(trimmedNote)
+        val hasBadControl = !hasNoDisallowedControl(trimmedNote)
+        val canProceedOther = trimmedNote.isNotEmpty() && noteCount <= TypedLimits.NOTE && !hasBadControl
+        AlertDialog(
+            onDismissRequest = ui.onDismiss,
+            title = { Text("Report hazard") },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(Space.sm),
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                        verticalArrangement = Arrangement.spacedBy(Space.xs),
+                    ) {
+                        for (kind in ui.allowedKinds) {
+                            FilterChip(
+                                selected = kind == HazardKind.Other && ui.selectingOther,
+                                onClick = { ui.onPickKind(kind) },
+                                label = { Text(kind.title) },
+                            )
+                        }
+                    }
+                    if (ui.selectingOther) {
+                        OutlinedTextField(
+                            value = ui.note,
+                            onValueChange = ui.onNoteChange,
+                            label = { Text("Describe the hazard") },
+                            supportingText = {
+                                Text(
+                                    if (hasBadControl) {
+                                        "Control characters are not allowed"
+                                    } else {
+                                        "$noteCount / ${TypedLimits.NOTE}"
+                                    },
+                                )
+                            },
+                            isError = noteCount > TypedLimits.NOTE || hasBadControl,
+                            modifier = Modifier.fillMaxWidth().floatingLabelClearance("Describe the hazard"),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (ui.selectingOther) {
+                    Button(onClick = ui.onConfirmOther, enabled = canProceedOther) { Text("Next") }
+                }
+            },
+            dismissButton = { TextButton(onClick = ui.onDismiss) { Text("Cancel") } },
+        )
+    } else {
+        val note = frozenTrim(ui.note).ifEmpty { null }
+        val summary = TypedDraft.Hazard(picked, ui.heading, note).summary()
+        AlertDialog(
+            onDismissRequest = { if (!ui.posting) ui.onDismiss() },
+            title = { Text("Post this hazard publicly?") },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(Space.sm),
+                ) {
+                    Text(summary, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "At ${geoUri(ui.point)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "Anyone can see this post on your homeserver, that you were here and when. " +
+                            "Active for ${hazardLifetimeText(picked)}.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (!ui.canPost) {
+                        Text(
+                            "Sign in and allow typed posts in Settings → Experimental to post hazards.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (ui.postError != null) {
+                        Text(
+                            ui.postError,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (ui.canPost) {
+                    Button(onClick = ui.onPost, enabled = !ui.posting) { Text("Post") }
+                } else {
+                    TextButton(onClick = ui.onDismiss) { Text("Close") }
+                }
+            },
+            dismissButton = {
+                if (ui.canPost) {
+                    TextButton(onClick = ui.onBackToPicker, enabled = !ui.posting) { Text("Back") }
+                }
+            },
+        )
     }
 }

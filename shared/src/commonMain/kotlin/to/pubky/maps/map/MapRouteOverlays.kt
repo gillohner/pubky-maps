@@ -594,10 +594,20 @@ internal fun MapStyleLayers(input: MapStyleLayersInput) {
                     onSelect = { waypoint -> openTapped(waypointPlace(waypoint)) },
                 )
             }
-            // Typed posts' current conditions (experimental): composed only while their switch is on.
+            // Typed posts' current conditions and active hazards (experimental): composed only while their switch is on.
             val typed = input.places?.typed
             if (input.writes.typedPosts && typed != null) {
                 TypedConditionDots(typed, input.writes.controller) { dot ->
+                    openTapped(
+                        PlaceRef(uri = dot.place, name = null, point = dot.point, osm = osmIdFromUrl(dot.place), source = PlaceSource.Map),
+                    )
+                }
+                TypedHazardDots(
+                    typed = typed,
+                    writes = input.writes.controller,
+                    allowSpeedCameras = input.writes.hazardSpeedCameras,
+                    allowPolice = input.writes.hazardPolice,
+                ) { dot ->
                     openTapped(
                         PlaceRef(uri = dot.place, name = null, point = dot.point, osm = osmIdFromUrl(dot.place), source = PlaceSource.Map),
                     )
@@ -1226,6 +1236,8 @@ internal fun MapRouteOverlaysAndScreen(
                 offlineMode = regions.offlineMode,
                 nexusServers = servers[Service.Nexus].map { it.url },
                 departureRun = departureRunConfig,
+                hazardSpeedCameras = writes.hazardSpeedCameras,
+                hazardPolice = writes.hazardPolice,
             ) {
                 ui.sheetMovedState.value = true
             }
@@ -1271,6 +1283,11 @@ internal fun MapRouteOverlaysAndScreen(
                 onClearGuidedTappedPlace = { ui.guidedTappedPlaceState.value = null },
                 snackbarHostState = map.snackbarHostState,
                 guidanceBackground = context.guidanceBackground,
+                writes = writes.controller,
+                typedPosts = writes.typedPosts,
+                typedPostsGrant = writes.typedPostsGrant,
+                allowSpeedCameraHazards = writes.hazardSpeedCameras,
+                allowPoliceHazards = writes.hazardPolice,
             )
         }
     val plannedAlongSearch =

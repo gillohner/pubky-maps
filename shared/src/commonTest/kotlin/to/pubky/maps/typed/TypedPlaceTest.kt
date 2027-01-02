@@ -10,6 +10,7 @@ import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.exactLookUpUrl
 import to.pubky.maps.place.placeQuickLinks
 import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.HazardKind
 import to.pubky.maps.write.OwnTypedPost
 import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.TypedDraft
@@ -225,6 +226,36 @@ class TypedPlaceTest {
         assertEquals(
             listOf(FactLinkLine("website:booking", booking, ME), FactLinkLine("website:menu", menu, ME)),
             summary.facts?.links,
+        )
+    }
+
+    @Test
+    fun hazardDotsShowActiveHazardsAndRespectSeparateLocalRules() {
+        val pin1 = "geo:47.1,8.5"
+        val pin2 = "geo:47.2,8.6"
+        val pin3 = "geo:47.3,8.7"
+        val posts =
+            listOf(
+                post(ME, "1", TypedContent.Hazard(HazardKind.Obstacle, 120, "Tree", expiresAt = now + 10_000), pin1, at = 10)
+                    .copy(point = GeoPoint(47.1, 8.5)),
+                post(FRIEND, "2", TypedContent.Hazard(HazardKind.Ice, null, null, expiresAt = now - 1), pin2, at = 20)
+                    .copy(point = GeoPoint(47.2, 8.6)),
+                post(FRIEND, "3", TypedContent.Hazard(HazardKind.SpeedCamera, null, null, expiresAt = now + 10_000), pin2, at = 30)
+                    .copy(point = GeoPoint(47.2, 8.6)),
+                post(OTHER, "4", TypedContent.Hazard(HazardKind.Police, null, null, expiresAt = now + 10_000), pin3, at = 40)
+                    .copy(point = GeoPoint(47.3, 8.7)),
+            )
+        assertEquals(
+            listOf(HazardDot(pin1, GeoPoint(47.1, 8.5), HazardKind.Obstacle)),
+            hazardDots(posts, now, points = emptyMap(), allowSpeedCameras = false, allowPolice = false) { it },
+        )
+        assertEquals(
+            listOf(HazardKind.SpeedCamera, HazardKind.Obstacle),
+            hazardDots(posts, now, points = emptyMap(), allowSpeedCameras = true, allowPolice = false) { it }.map { it.type },
+        )
+        assertEquals(
+            listOf(HazardKind.Police, HazardKind.Obstacle),
+            hazardDots(posts, now, points = emptyMap(), allowSpeedCameras = false, allowPolice = true) { it }.map { it.type },
         )
     }
 }

@@ -29,6 +29,7 @@ Confirmation, reset, and vehicle dimension dialogs scroll vertically on short or
 | Privacy | Notes waiting | Map notes not sent yet (shown only while some wait) | [Report a map problem](map-notes.md#notes-waiting-in-settings) |
 | Local rules | Mushroom picking bans | Opens its page: switch whether banned days or hours mark an area closed and turn off sharing finds (on by default), list covered countries and cantons with sources and check dates | [Map](map.md#foraging) |
 | Local rules | Camera rules by country | Opens its page: switch whether country rules hide cameras in Switzerland and Liechtenstein, group cameras in France into 4 km danger zones, and mute live warnings in Germany (on by default), list countries with sources and check dates | [Directions](directions.md#the-route-sheet) |
+| Local rules | Speed camera hazards, Police hazards | Shown when **Typed posts (experimental)** is on: separate switches (each off by default) controlling whether `speed_camera` and `police` hazards are shown and offered in hazard posts | [Typed posts](typed-posts.md) |
 | Servers | Server lists | Add, remove, reorder and reset the servers of each service | [Server lists](#server-lists) |
 | Servers | Experimental | Typed posts (experimental), off by default, and the Experimental Nexus server list | [Typed posts](typed-posts.md) |
 | About | Pubky Maps, Check for updates, Check automatically, Licence, Source code, Open-source licences | Version, updates, licence, source code, open-source licences | [About](#about) |
@@ -282,7 +283,7 @@ tap.
 
 A tap asks first. The dialog lists what goes back, and only what is not at its default: Theme, Distance, Zoom buttons, My vehicle, Camera warnings, the map's type and layers, Offline mode, Download on Wi-Fi only,
 Keep new regions on the SD card, Open in other apps, Show guidance on the lock screen, What is stored online (naming where each kind
-goes, "Bookmarks to Homeserver, private"), Mushroom picking bans, Camera rules by country, Voice guidance, the server lists you changed ("2 server
+goes, "Bookmarks to Homeserver, private"), Mushroom picking bans, Camera rules by country, Speed camera hazards, Police hazards, Voice guidance, the server lists you changed ("2 server
 lists"), Typed posts (experimental) and Check for updates automatically (About's Check automatically). It also says what stays:
 your sign-in, Bookmarks, Collections, Tags and Posts, downloaded maps, recent searches and what waits
 to be sent. **Reset** resets, **Cancel** changes nothing. If saving the reset fails, nothing changes

@@ -3,6 +3,7 @@ package to.pubky.maps.typed
 import kotlinx.serialization.Serializable
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.write.ConditionIs
+import to.pubky.maps.write.HazardKind
 import to.pubky.maps.write.PaidHow
 import to.pubky.maps.write.TypedKind
 
@@ -37,6 +38,17 @@ sealed interface TypedContent {
         val expiresAt: Long,
     ) : TypedContent {
         override val kind get() = TypedKind.Condition
+    }
+
+    @Serializable
+    data class Hazard(
+        val type: HazardKind,
+        val heading: Int? = null,
+        val note: String? = null,
+        /** Epoch ms; after it the hazard expires and is hidden. */
+        val expiresAt: Long,
+    ) : TypedContent {
+        override val kind get() = TypedKind.Hazard
     }
 
     @Serializable

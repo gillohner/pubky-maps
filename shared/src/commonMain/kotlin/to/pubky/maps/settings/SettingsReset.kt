@@ -48,6 +48,8 @@ internal fun settingsToReset(
         if (!settings.guidanceOnLockScreen) add("Show guidance on the lock screen")
         if (!settings.mushroomPickingBans) add("Mushroom picking bans")
         if (!settings.cameraRulesByCountry) add("Camera rules by country")
+        if (settings.hazardSpeedCameras) add(HAZARD_SPEED_CAMERAS_TITLE)
+        if (settings.hazardPolice) add(HAZARD_POLICE_TITLE)
         if (!settings.voiceGuidance) add("Voice guidance")
         val lists = settings.serverOverrides.size
         if (lists > 0) add(if (lists == 1) "1 server list" else "$lists server lists")

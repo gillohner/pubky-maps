@@ -159,7 +159,7 @@ internal fun TypedPostsSection(
 }
 
 private const val EMPTY =
-    "Experimental: Bitcoin accepted, conditions, ratings, place facts and species found, as facts others can use."
+    "Experimental: Bitcoin accepted, conditions, hazards, ratings, place facts and species found, as facts others can use."
 
 @Composable
 private fun SummaryBlocks(
@@ -182,6 +182,22 @@ private fun SummaryBlocks(
                 viewer = viewer,
                 writes = writes,
                 onConfirm = typed?.onConfirmCondition,
+            )
+        }
+    }
+    if (summary.hazards.isNotEmpty()) {
+        Group("Hazards")
+        summary.hazards.forEach { hazard ->
+            val heading = hazard.heading?.let { "Heading $it°" }
+            val whenLine =
+                factsLine(
+                    ageText(context.nowMillis, hazard.at, localDate(hazard.at, context)),
+                    "until ${dateOf(hazard.expiresAt, context)}",
+                    heading,
+                )
+            Fact(
+                factsLine(hazard.type.title, hazard.note),
+                whenLine,
             )
         }
     }
