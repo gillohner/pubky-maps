@@ -92,6 +92,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.getTextLayoutResult
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
@@ -100,9 +101,11 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -119,6 +122,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -2026,12 +2030,59 @@ private fun DetailRow(
 /**
  * The place's coordinates; a tap copies them, as on CoMaps' and OsmAnd's place pages (Google Maps copies
  * its address and plus code rows the same way). The copy icon says the row copies rather than opens.
+ * When a coordinate would break inside a number beside the decorative pin or the trailing copy
+ * mark at large fonts on narrow screens, the row drops the pin and moves the mark underneath so
+ * wrapping happens only after the comma.
  */
 @Composable
 private fun CoordinatesRow(coordinates: String) {
     val copy = rememberCopyText()
-    val mark = rememberCopiedMark()
-    Row(
+    val mark = rememberCopiedMark(coordinates)
+    val style = MaterialTheme.typography.bodyLarge
+    // Keep "-" attached to its digits in layout so "-13.3777" never leaves "-" alone at line end,
+    // while keeping TalkBack, test lookups, and the copied clipboard text as plain ASCII.
+    val display = remember(coordinates) { coordinates.replace("-", "-\u2060") }
+    val longestTokenPx = rememberLongestWordWidthPx(listOf(display to style))
+    val layout = remember(coordinates) { arrayOfNulls<TextLayoutResult>(1) }
+    val textModifier =
+        if (display == coordinates) {
+            Modifier
+        } else {
+            Modifier.clearAndSetSemantics {
+                this.text = AnnotatedString(coordinates)
+                getTextLayoutResult { results -> layout[0]?.let(results::add) != null }
+            }
+        }
+    Layout(
+        contents =
+            listOf(
+                {
+                    Icon(
+                        AppIcons.Place,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                {
+                    Text(
+                        display,
+                        modifier = textModifier,
+                        style = style,
+                        onTextLayout = { layout[0] = it },
+                    )
+                },
+                {
+                    if (mark.shown) {
+                        CopiedText("Copied")
+                    } else {
+                        Icon(
+                            AppIcons.ContentCopy,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+            ),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -2040,16 +2091,65 @@ private fun CoordinatesRow(coordinates: String) {
                     copy(coordinates)
                     mark.copied()
                 }.padding(start = Space.lg, end = Space.lg, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(AppIcons.Place, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(Space.lg))
-        Text(coordinates, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(Space.sm))
-        if (mark.shown) {
-            CopiedText("Copied")
-        } else {
-            Icon(AppIcons.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    ) { (pinParts, coordsParts, actionParts), constraints ->
+        val pinGap = Space.lg.roundToPx()
+        val actionGap = Space.sm.roundToPx()
+        val underGap = Space.xs.roundToPx()
+        val copyIconWidthPx = 24.dp.roundToPx()
+        val pinPlaceable = pinParts.single().measure(Constraints())
+        val actionPlaceable = actionParts.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val coordsMeasurable = coordsParts.single()
+        val pinAndGap = pinPlaceable.width + pinGap
+        val actionAndGap = actionGap + actionPlaceable.width
+        val outerWidth =
+            if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                constraints.constrainWidth(
+                    pinAndGap + coordsMeasurable.maxIntrinsicWidth(Constraints.Infinity) + actionAndGap,
+                )
+            }
+        // Decide the decorative pin from the steady copy-icon width so tapping to show "Copied"
+        // never flashes the pin in or out.
+        val showPin = longestTokenPx <= outerWidth - pinAndGap - actionGap - copyIconWidthPx
+        val besideWidth =
+            if (showPin) {
+                outerWidth - pinAndGap - actionAndGap
+            } else {
+                outerWidth - actionAndGap
+            }
+        val actionBeside = longestTokenPx <= besideWidth
+        val coordsMaxWidth =
+            when {
+                actionBeside -> besideWidth
+                showPin -> outerWidth - pinAndGap
+                else -> outerWidth
+            }.coerceAtLeast(0)
+        val coordsPlaceable = coordsMeasurable.measure(Constraints(maxWidth = coordsMaxWidth))
+        val mainHeight =
+            when {
+                showPin && actionBeside -> maxOf(pinPlaceable.height, coordsPlaceable.height, actionPlaceable.height)
+                showPin -> maxOf(pinPlaceable.height, coordsPlaceable.height)
+                actionBeside -> maxOf(coordsPlaceable.height, actionPlaceable.height)
+                else -> coordsPlaceable.height
+            }
+        val contentHeight = if (actionBeside) mainHeight else mainHeight + underGap + actionPlaceable.height
+        val height = constraints.constrainHeight(contentHeight)
+        val coordsX = if (showPin) pinAndGap else 0
+        layout(outerWidth, height) {
+            val rowHeight = if (actionBeside) height else mainHeight
+            if (showPin) {
+                pinPlaceable.placeRelative(0, Alignment.CenterVertically.align(pinPlaceable.height, rowHeight))
+            }
+            coordsPlaceable.placeRelative(coordsX, Alignment.CenterVertically.align(coordsPlaceable.height, rowHeight))
+            val actionX = outerWidth - actionPlaceable.width
+            val actionY =
+                if (actionBeside) {
+                    Alignment.CenterVertically.align(actionPlaceable.height, height)
+                } else {
+                    mainHeight + underGap
+                }
+            actionPlaceable.placeRelative(actionX, actionY)
         }
     }
 }
@@ -2066,7 +2166,7 @@ private fun DetailLine(
     address: String?,
 ) {
     val copy = rememberCopyText()
-    val mark = rememberCopiedMark()
+    val mark = rememberCopiedMark(address)
     val haptics = LocalHapticFeedback.current
     val style = MaterialTheme.typography.bodyMedium
     val color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2140,7 +2240,7 @@ private class CopiedMark {
 }
 
 @Composable
-private fun rememberCopiedMark(): CopiedMark = remember { CopiedMark() }.also { it.Timer() }
+private fun rememberCopiedMark(key: Any? = Unit): CopiedMark = remember(key) { CopiedMark() }.also { it.Timer() }
 
 /**
  * Puts plain text on the clipboard. The newer `LocalClipboard` takes a platform `ClipEntry` that common

@@ -1,5 +1,6 @@
 package to.pubky.maps.android
 
+import android.content.ClipboardManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.datetime.LocalDate
@@ -38,6 +41,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.account.AccountState
@@ -431,6 +435,152 @@ class FactsWrapLargeFontTest {
         assertTrue("the header line and the address line wrap at 200 % ($wrapped wrapped)", wrapped >= 100)
         // The distance's number stays with its unit, now that "km ·" is held together as one word.
         assertTheNumberStaysWithItsUnit("1.2", startingWith = "Museum")
+    }
+
+    @Test
+    fun thePlacePagesCoordinatesStayWholeAtLargeFont() {
+        fun pageAt(
+            lat: Double,
+            lon: Double,
+        ): PlacePageState =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/1",
+                        name = "Brandenburger Tor",
+                        point = GeoPoint(lat, lon),
+                        osm = OsmId(OsmType.Node, 1),
+                        source = PlaceSource.Map,
+                        category = "Monument",
+                    ),
+                loading = emptySet(),
+            )
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+                nowMillis = 1_795_608_000_000,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+                provider = null,
+            )
+        val actions =
+            PlacePageActions(onClose = {}, onShare = null, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
+        var shownPage by mutableStateOf(pageAt(52.5163, 13.3777))
+        var layoutDirection by mutableStateOf(LayoutDirection.Ltr)
+        show {
+            CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                PlaceSections(shownPage, context, actions)
+            }
+        }
+
+        fun assertCoordinatesNotBroken(
+            expectedText: String,
+            expectedLines: Set<String>,
+            w: Int,
+        ) {
+            val layout = layoutOf(expectedText)
+            val drawn = layout.layoutInput.text.text
+            for (line in 0 until layout.lineCount) {
+                assertTrue("at $w dp '$expectedText' was ellipsized", !layout.isLineEllipsized(line))
+                val part = drawn.substring(layout.getLineStart(line), layout.getLineEnd(line)).trimEnd()
+                assertTrue(
+                    "at $w dp '$expectedText' broke inside a coordinate: line ${line + 1} is '$part'",
+                    part in expectedLines,
+                )
+            }
+        }
+
+        // Positive coordinates (Berlin): from 200 dp split screen to 412 dp phone, never "52.516" / "3,".
+        for (w in 200..412 step 2) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            assertCoordinatesNotBroken("52.5163, 13.3777", setOf("52.5163, 13.3777", "52.5163,", "13.3777"), w)
+        }
+        // On a phone the decorative pin keeps the text indented and one line fits; at 200 dp the pin
+        // drops so each coordinate keeps its whole width.
+        val phoneCoordsLeft = bounds("52.5163, 13.3777").left
+        assertEquals(1, layoutOf("52.5163, 13.3777").lineCount)
+        compose.runOnUiThread { width = 200 }
+        compose.waitForIdle()
+        assertTrue("at 200 dp the pin drops", bounds("52.5163, 13.3777").left < phoneCoordsLeft)
+        // Tapping copies the plain coordinates and keeps them unbroken while "Copied" shows below.
+        compose.onNodeWithText("52.5163, 13.3777").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Copied").assertExists()
+        assertTrue("at 200 dp Copied sits below the coordinates", top("Copied") >= bottom("52.5163, 13.3777"))
+        assertCoordinatesNotBroken("52.5163, 13.3777", setOf("52.5163, 13.3777", "52.5163,", "13.3777"), 200)
+
+        // Negative longitude: switching places clears "Copied", and "-" never stays alone on line 1.
+        compose.runOnUiThread { shownPage = pageAt(52.5163, -13.3777) }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("Copied").fetchSemanticsNodes().size)
+        for (w in 200..412 step 2) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            assertCoordinatesNotBroken(
+                "52.5163, -13.3777",
+                setOf("52.5163, -\u206013.3777", "52.5163,", "-\u206013.3777"),
+                w,
+            )
+        }
+
+        // Long negative coordinates (Sydney) at split-screen widths (280..412 dp), starting uncopied.
+        compose.runOnUiThread { shownPage = pageAt(-33.86882, 151.20929) }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("Copied").fetchSemanticsNodes().size)
+        for (w in 280..412 step 2) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            assertCoordinatesNotBroken(
+                "-33.86882, 151.20929",
+                setOf("-\u206033.86882, 151.20929", "-\u206033.86882,", "151.20929"),
+                w,
+            )
+        }
+        // At 360 dp, tapping keeps the decorative pin steady (same coordinate start edge) and moves
+        // "Copied" below when it would squeeze the coordinates.
+        compose.runOnUiThread { width = 360 }
+        compose.waitForIdle()
+        val sydneyBeforeTapLeft = bounds("-33.86882, 151.20929").left
+        assertEquals("pin stays at 360 dp", phoneCoordsLeft, sydneyBeforeTapLeft, 0.5f)
+        compose.onNodeWithText("-33.86882, 151.20929").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Copied").assertExists()
+        assertEquals(
+            "pin stays steady when Copied appears at 360 dp",
+            sydneyBeforeTapLeft,
+            bounds("-33.86882, 151.20929").left,
+            0.5f,
+        )
+        assertCoordinatesNotBroken(
+            "-33.86882, 151.20929",
+            setOf("-\u206033.86882, 151.20929", "-\u206033.86882,", "151.20929"),
+            360,
+        )
+        val clipboard = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
+        assertEquals(
+            "-33.86882, 151.20929",
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+        )
+
+        // RTL layout: keeps coordinates whole at 200 dp and places "Copied" at the trailing (left) edge below.
+        compose.runOnUiThread {
+            layoutDirection = LayoutDirection.Rtl
+            shownPage = pageAt(52.5163, 13.3777)
+            width = 200
+        }
+        compose.waitForIdle()
+        assertCoordinatesNotBroken("52.5163, 13.3777", setOf("52.5163, 13.3777", "52.5163,", "13.3777"), 200)
+        compose.onNodeWithText("52.5163, 13.3777").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Copied").assertExists()
+        assertTrue("in RTL at 200 dp Copied sits below", top("Copied") >= bottom("52.5163, 13.3777"))
+        assertTrue("in RTL Copied aligns to the trailing left edge", bounds("Copied").left <= bounds("52.5163, 13.3777").left + 0.5f)
+        assertCoordinatesNotBroken("52.5163, 13.3777", setOf("52.5163, 13.3777", "52.5163,", "13.3777"), 200)
     }
 
     /** A place page for an OSM node with [facts] on its card, as [thePlacePagesFactsNeverStartALineWithTheDot] shows it. */
