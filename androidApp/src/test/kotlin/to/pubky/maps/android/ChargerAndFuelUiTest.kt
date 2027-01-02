@@ -131,6 +131,7 @@ class ChargerAndFuelUiTest {
         id: Long,
         name: String,
         facts: Map<String, String>,
+        askedPlugs: Boolean = false,
     ): SearchResult {
         val osm = OsmId(OsmType.Node, id)
         val ref =
@@ -142,6 +143,7 @@ class ChargerAndFuelUiTest {
                 source = PlaceSource.Map,
                 category = "Charging station",
                 facts = facts,
+                askedPlugs = askedPlugs,
             )
         return SearchResult(
             place = ref,
@@ -171,6 +173,8 @@ class ChargerAndFuelUiTest {
                     2L,
                     "Kiez Charger",
                     mapOf("amenity" to "charging_station"),
+                    // From the charger search, which asks Overpass for plugs: none tagged is "Plug not known".
+                    askedPlugs = true,
                 ),
             )
         val filters = SearchFilters()
@@ -297,6 +301,8 @@ class ChargerAndFuelUiTest {
                         source = PlaceSource.Map,
                         category = "Charging station",
                         facts = mapOf("amenity" to "charging_station", "operator" to "Stadtwerke"),
+                        // Read from a source that asks for plugs, so no socket tag means "Plug not known".
+                        askedPlugs = true,
                     ),
                 loading = emptySet(),
             )
@@ -1847,6 +1853,8 @@ class ChargerAndFuelUiTest {
                         address = "Damrak 1, Amsterdam",
                         category = "Charging station",
                         facts = mapOf("amenity" to "charging_station", "operator" to "Allego"),
+                        // Plugs were asked, so only the live status keeps "Plug not known" away.
+                        askedPlugs = true,
                     ),
                 loading = emptySet(),
                 chargerStatus = freshStatus,
