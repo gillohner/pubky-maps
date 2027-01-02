@@ -543,30 +543,42 @@ internal fun TransitTripList(
 @Composable
 private fun TransitAttributionFooter(enrichedBySwiss: Boolean) {
     val openLink = rememberSafeLinkOpener()
-    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+    Column {
+        TransitAttributionLink(
+            label = ServerDefaults.transitous.label,
+            url = ServerDefaults.transitous.url,
+            openLink = openLink,
+        )
+        if (enrichedBySwiss) {
+            TransitAttributionLink(
+                label = "Occupancy: opentransportdata.swiss",
+                url = ServerDefaults.opendataChTimetable.url,
+                openLink = openLink,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransitAttributionLink(
+    label: String,
+    url: String,
+    openLink: (String) -> Unit,
+) {
+    Box(
+        Modifier
+            .heightIn(min = TouchTarget)
+            .widthIn(min = TouchTarget)
+            .clickable(role = Role.Button, onClickLabel = "Open") { openLink(url) }
+            .padding(vertical = Space.xs),
+        contentAlignment = Alignment.CenterStart,
+    ) {
         LinkLabelText(
-            ServerDefaults.transitous.label,
+            label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary,
             textDecoration = TextDecoration.Underline,
-            modifier =
-                Modifier
-                    .clickable(role = Role.Button, onClickLabel = "Open") { openLink(ServerDefaults.transitous.url) }
-                    .padding(vertical = Space.xs),
         )
-        if (enrichedBySwiss) {
-            LinkLabelText(
-                "Occupancy: opentransportdata.swiss",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                textDecoration = TextDecoration.Underline,
-                modifier =
-                    Modifier
-                        .clickable(role = Role.Button, onClickLabel = "Open") {
-                            openLink(ServerDefaults.opendataChTimetable.url)
-                        }.padding(vertical = Space.xs),
-            )
-        }
     }
 }
 
