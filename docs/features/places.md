@@ -296,7 +296,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     [Open in other apps](settings-and-servers.md#open-in-other-apps). At large fonts on a narrow
     screen, when a word would break beside the rows' icons ("Search on Tripadvis" / "or"), the
     rows of "Look it up on" drop their icons together and stay aligned; "Also on" does the same. A
-    site name too long for the whole row breaks after its dot ("Booking." / "com" on a 200 dp
+    site name too long for its line breaks after its dot, so with only Booking.com switched on,
+    its row keeps its icon ("Booking." / "com" on a 200 dp
     split screen), and TalkBack still reads it whole.
 13. **Reviews from Mangrove**, read-only when open reviews exist for the place on
     [Mangrove](https://mangrove.reviews): average 5-star rating and review count, up to three cards
