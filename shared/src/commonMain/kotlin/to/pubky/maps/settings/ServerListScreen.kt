@@ -53,6 +53,7 @@ import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.PageIntro
 import to.pubky.maps.ui.Space
+import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.reorderAccessibilityActions
 
 /**
@@ -107,7 +108,7 @@ fun ServerListScreen(
         SettingsList(barsPadding, listState) {
             item {
                 val howToMove = if (canDrag) " Drag a server to change the order." else ""
-                PageIntro("${service.description} Listed in the order they are tried.$howToMove")
+                PageIntro("${service.description(currentDistanceUnit)} Listed in the order they are tried.$howToMove")
             }
             shown.forEachIndexed { index, entry ->
                 item(key = entry.url) {

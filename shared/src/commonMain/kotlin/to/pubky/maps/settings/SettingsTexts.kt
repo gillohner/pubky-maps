@@ -1,10 +1,12 @@
 package to.pubky.maps.settings
 
 import to.pubky.maps.config.DataKind
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.LookUpSite
 import to.pubky.maps.config.OpenInApp
 import to.pubky.maps.config.Service
 import to.pubky.maps.config.StorageChoice
+import to.pubky.maps.map.foragingForecastAreaSize
 
 // What the settings screens call things. Inline until the first translation moves them to resources.
 
@@ -41,147 +43,147 @@ internal val Service.title: String
             Service.ExperimentalNexus -> "Experimental Nexus"
         }
 
-internal val Service.description: String
-    get() =
-        when (this) {
-            Service.MapStyleLight -> {
-                "The look of the map and its tiles in light mode."
-            }
-
-            Service.MapStyleDark -> {
-                "The look of the map and its tiles in dark mode."
-            }
-
-            Service.Regions -> {
-                "Where the list of regions to download comes from. Each address is a signed list (regions.json); " +
-                    "a region's files are fetched from beside it, or from where the list names them. " +
-                    "The server learns which regions you download."
-            }
-
-            Service.Photon -> {
-                "Photon servers: addresses and places as you type, and the region of a tapped foraging cell."
-            }
-
-            Service.Pinakes -> {
-                "Pinakes servers: place details, links and what people use."
-            }
-
-            Service.Wikipedia -> {
-                "Wikipedia servers: place introductions in your language. They learn which article a place you open has, " +
-                    "except in Offline mode where only cached text shows."
-            }
-
-            Service.Wikivoyage -> {
-                "Wikivoyage servers: travel guides for towns, districts and sights in your language. " +
-                    "They learn which place you open, except in Offline mode where only cached text shows."
-            }
-
-            Service.Mangrove -> {
-                "Mangrove servers: open reviews of the places you open. They learn which place you open, " +
-                    "except in Offline mode where only cached reviews show."
-            }
-
-            Service.Nexus -> {
-                "Nexus servers: tags and posts people wrote about places."
-            }
-
-            Service.Overpass -> {
-                "Overpass servers: opening hours, phone numbers and websites of the places in your offline maps, " +
-                    "and the transit fallback outside published regions (from zoom 14), wheelchair access, vegan places, " +
-                    "motorhome stops and trail conditions in view while those layers are on. " +
-                    "They learn which areas you keep, and which part of the map you look at while a layer is on."
-            }
-
-            Service.ChargerStatus -> {
-                "NDW open-data servers: live EV charger availability in the Netherlands. Downloads the whole national " +
-                    "file (~4.3 MB) at most every few minutes so the server never learns which part of the map you look at. " +
-                    "Off in Offline mode."
-            }
-
-            Service.Valhalla -> {
-                "Valhalla servers: routes by car, bike and on foot. They learn where each route starts and ends."
-            }
-
-            Service.PublicTransport -> {
-                "Transitous (MOTIS) servers: public transport routes worldwide. They learn where and when each trip starts and ends."
-            }
-
-            Service.OsmApi -> {
-                "OpenStreetMap API servers: the map problems you report as notes (anonymous unless you sign in to " +
-                    "OpenStreetMap and leave Stay anonymous off). They learn each note and where it is."
-            }
-
-            Service.Panoramax -> {
-                "Panoramax servers: street-level photos of the places you open. They learn where each place you open is; " +
-                    "each photo loads from the Panoramax instance that holds it."
-            }
-
-            Service.Terrain -> {
-                "Elevation tiles the Terrain map shades hills from, while you show it. " +
-                    "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
-            }
-
-            Service.Satellite -> {
-                "Imagery tiles of the Satellite map, while you show it. National and regional aerial layers cover their " +
-                    "regions only inside their bounds and zoom range; Sentinel-2 covers the rest. " +
-                    "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
-            }
-
-            Service.Transit -> {
-                "Custom raster transit tiles (such as OpenRailwayMap) used when you replace the default list; by default " +
-                    "the Transit layer uses passenger transit vectors from region packs and Overpass outside them. " +
-                    "Each custom address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it and learns which part of the map you look at."
-            }
-
-            Service.Cycling -> {
-                "Tiles of signed cycle routes, while the Cycling layer is on. " +
-                    "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
-            }
-
-            Service.Hiking -> {
-                "Tiles of signed hiking trails, while the Hiking layer is on. " +
-                    "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
-            }
-
-            Service.BtcMap -> {
-                "BTC Map servers: the places that take bitcoin, while the Bitcoin layer is on. The whole list (about 4 MB) " +
-                    "comes once and is brought up to date when a day old, so they never learn which part of the map you look at."
-            }
-
-            Service.OpenMeteo -> {
-                "Open-Meteo servers: the last 14 days of rain and temperature for the Foraging layer, asked by 0.1° " +
-                    "grid cells (~11 km) rather than your exact view. Off in Offline mode."
-            }
-
-            Service.FuelPrices -> {
-                "Per-country fuel price feeds for Denmark, France, Spain, Italy, Austria, Portugal, Slovenia, Croatia, " +
-                    "Luxembourg, Belgium, Iceland, Western Australia, Mexico and Taiwan. The phone downloads whole-country files and never sends your position. Off in Offline mode."
-            }
-
-            Service.Departures -> {
-                "Timetable servers: the next departures from the public transport stops you open. " +
-                    "Transport API covers Switzerland and border towns; Transitous / MOTIS covers stops worldwide. " +
-                    "They learn where each opened stop is."
-            }
-
-            Service.PkarrRelay -> {
-                "Pkarr relays: find the homeserver that holds someone's Pubky data."
-            }
-
-            Service.AuthRelay -> {
-                "Carries your sign-in from Pubky Ring or Pubky Passport to this app."
-            }
-
-            Service.Passport -> {
-                "Opens in your browser to approve a sign-in without Pubky Ring. The first one opens; " +
-                    "each keeps its own identities."
-            }
-
-            Service.ExperimentalNexus -> {
-                "Nexus servers that index typed posts: which ones there are about a place you open, and how many of each " +
-                    "kind. What each says is read from its author's homeserver. They learn the places you open."
-            }
+/** What a server list is for, on its page; an area's size is said in [unit], Settings' distance unit. */
+internal fun Service.description(unit: DistanceUnit): String =
+    when (this) {
+        Service.MapStyleLight -> {
+            "The look of the map and its tiles in light mode."
         }
+
+        Service.MapStyleDark -> {
+            "The look of the map and its tiles in dark mode."
+        }
+
+        Service.Regions -> {
+            "Where the list of regions to download comes from. Each address is a signed list (regions.json); " +
+                "a region's files are fetched from beside it, or from where the list names them. " +
+                "The server learns which regions you download."
+        }
+
+        Service.Photon -> {
+            "Photon servers: addresses and places as you type, and the country and region of a foraging forecast you open in Nature."
+        }
+
+        Service.Pinakes -> {
+            "Pinakes servers: place details, links and what people use."
+        }
+
+        Service.Wikipedia -> {
+            "Wikipedia servers: place introductions in your language. They learn which article a place you open has, " +
+                "except in Offline mode where only cached text shows."
+        }
+
+        Service.Wikivoyage -> {
+            "Wikivoyage servers: travel guides for towns, districts and sights in your language. " +
+                "They learn which place you open, except in Offline mode where only cached text shows."
+        }
+
+        Service.Mangrove -> {
+            "Mangrove servers: open reviews of the places you open. They learn which place you open, " +
+                "except in Offline mode where only cached reviews show."
+        }
+
+        Service.Nexus -> {
+            "Nexus servers: tags and posts people wrote about places."
+        }
+
+        Service.Overpass -> {
+            "Overpass servers: opening hours, phone numbers and websites of the places in your offline maps, " +
+                "and the transit fallback outside published regions (from zoom 14), wheelchair access, vegan places, " +
+                "motorhome stops and trail conditions in view while those layers are on. " +
+                "They learn which areas you keep, and which part of the map you look at while a layer is on."
+        }
+
+        Service.ChargerStatus -> {
+            "NDW open-data servers: live EV charger availability in the Netherlands. Downloads the whole national " +
+                "file (~4.3 MB) at most every few minutes so the server never learns which part of the map you look at. " +
+                "Off in Offline mode."
+        }
+
+        Service.Valhalla -> {
+            "Valhalla servers: routes by car, bike and on foot. They learn where each route starts and ends."
+        }
+
+        Service.PublicTransport -> {
+            "Transitous (MOTIS) servers: public transport routes worldwide. They learn where and when each trip starts and ends."
+        }
+
+        Service.OsmApi -> {
+            "OpenStreetMap API servers: the map problems you report as notes (anonymous unless you sign in to " +
+                "OpenStreetMap and leave Stay anonymous off). They learn each note and where it is."
+        }
+
+        Service.Panoramax -> {
+            "Panoramax servers: street-level photos of the places you open. They learn where each place you open is; " +
+                "each photo loads from the Panoramax instance that holds it."
+        }
+
+        Service.Terrain -> {
+            "Elevation tiles the Terrain map shades hills from, while you show it. " +
+                "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
+        }
+
+        Service.Satellite -> {
+            "Imagery tiles of the Satellite map, while you show it. National and regional aerial layers cover their " +
+                "regions only inside their bounds and zoom range; Sentinel-2 covers the rest. " +
+                "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
+        }
+
+        Service.Transit -> {
+            "Custom raster transit tiles (such as OpenRailwayMap) used when you replace the default list; by default " +
+                "the Transit layer uses passenger transit vectors from region packs and Overpass outside them. " +
+                "Each custom address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it and learns which part of the map you look at."
+        }
+
+        Service.Cycling -> {
+            "Tiles of signed cycle routes, while the Cycling layer is on. " +
+                "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
+        }
+
+        Service.Hiking -> {
+            "Tiles of signed hiking trails, while the Hiking layer is on. " +
+                "Each address has {z}, {x} and {y}, or {bbox-epsg-3857}, in it. They learn which part of the map you look at."
+        }
+
+        Service.BtcMap -> {
+            "BTC Map servers: the places that take bitcoin, while the Bitcoin layer is on. The whole list (about 4 MB) " +
+                "comes once and is brought up to date when a day old, so they never learn which part of the map you look at."
+        }
+
+        Service.OpenMeteo -> {
+            "Open-Meteo servers: the last 14 days of rain and temperature for Nature's foraging forecast, asked for " +
+                "areas about ${foragingForecastAreaSize(unit)} across, never your exact view. Off in Offline mode."
+        }
+
+        Service.FuelPrices -> {
+            "Per-country fuel price feeds for Denmark, France, Spain, Italy, Austria, Portugal, Slovenia, Croatia, " +
+                "Luxembourg, Belgium, Iceland, Western Australia, Mexico and Taiwan. The phone downloads whole-country files and never sends your position. Off in Offline mode."
+        }
+
+        Service.Departures -> {
+            "Timetable servers: the next departures from the public transport stops you open. " +
+                "Transport API covers Switzerland and border towns; Transitous / MOTIS covers stops worldwide. " +
+                "They learn where each opened stop is."
+        }
+
+        Service.PkarrRelay -> {
+            "Pkarr relays: find the homeserver that holds someone's Pubky data."
+        }
+
+        Service.AuthRelay -> {
+            "Carries your sign-in from Pubky Ring or Pubky Passport to this app."
+        }
+
+        Service.Passport -> {
+            "Opens in your browser to approve a sign-in without Pubky Ring. The first one opens; " +
+                "each keeps its own identities."
+        }
+
+        Service.ExperimentalNexus -> {
+            "Nexus servers that index typed posts: which ones there are about a place you open, and how many of each " +
+                "kind. What each says is read from its author's homeserver. They learn the places you open."
+        }
+    }
 
 internal val StorageChoice.title: String
     get() =
