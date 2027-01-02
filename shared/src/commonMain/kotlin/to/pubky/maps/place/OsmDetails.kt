@@ -903,7 +903,7 @@ private fun isAmenityOsmCategory(
 ): Boolean = value in amenityOsmCategoryValues(osmCategory)
 
 /** The values of an `amenity/<values>` [osmCategory] in their order (`amenity/parking;fuel`), else none. */
-private fun amenityOsmCategoryValues(osmCategory: String?): List<String> {
+internal fun amenityOsmCategoryValues(osmCategory: String?): List<String> {
     if (osmCategory == null) return emptyList()
     val slash = osmCategory.indexOf('/')
     if (slash <= 0 || osmCategory.substring(0, slash).trim().lowercase() != "amenity") return emptyList()
@@ -911,16 +911,25 @@ private fun amenityOsmCategoryValues(osmCategory: String?): List<String> {
 }
 
 /** Whether a place with [facts] is a motorhome/camping/service place whose `drinking_water` tag is relevant. */
-internal fun isMotorhomeSite(facts: Map<String, String>): Boolean =
-    facts.osmTagValues("tourism").any { it in MOTORHOME_TOURISM_VALUES } ||
-        facts.osmTagValues("amenity").any { it in MOTORHOME_AMENITY_VALUES } ||
-        "motorhome" in facts ||
-        "caravans" in facts ||
-        "caravan" in facts ||
-        "power_supply" in facts ||
-        "water_point" in facts ||
-        "sanitary_dump_station" in facts ||
-        facts.keys.any { it.startsWith("sanitary_dump_station:") }
+internal fun isMotorhomeSite(facts: Map<String, String>): Boolean {
+    if (facts.isEmpty()) return false
+    if (facts.osmTagValues("tourism").any { it in MOTORHOME_TOURISM_VALUES }) return true
+    if (facts.osmTagValues("amenity").any { it in MOTORHOME_AMENITY_VALUES }) return true
+    if (MOTORHOME_SITE_KEYS.any { hasNonRefusedTagValues(facts, it) }) return true
+    for (rawKey in facts.keys) {
+        val key = rawKey.normalizedOsmKey()
+        if (key.startsWith(SANITARY_DUMP_PREFIX) && hasNonRefusedTagValues(facts, key)) return true
+    }
+    return false
+}
+
+private fun hasNonRefusedTagValues(
+    facts: Map<String, String>,
+    key: String,
+): Boolean {
+    val values = facts.osmTagValues(key)
+    return values.isNotEmpty() && values.none { it in MOTORHOME_REFUSAL_VALUES }
+}
 
 /**
  * Whether an `amenity=water_point` carries an explicit vehicle access tag (`motorhome`,
@@ -1129,7 +1138,7 @@ internal fun Map<String, String>.osmTagValues(key: String): List<String> {
 
 internal fun String.normalizedOsmKey(): String {
     if (isEmpty()) return this
-    if (this[0] <= ' ' || this[length - 1] <= ' ') return trim().lowercase()
+    if (this[0].isWhitespace() || this[length - 1].isWhitespace()) return trim().lowercase()
     for (i in 0 until length) {
         val ch = this[i]
         if (ch in 'A'..'Z' || ch.code >= ASCII_LIMIT) return trim().lowercase()
@@ -1141,8 +1150,8 @@ private fun String.matchesNormalizedOsmKey(normalizedKey: String): Boolean {
     if (this == normalizedKey) return true
     var start = 0
     var end = length
-    while (start < end && this[start] <= ' ') start++
-    while (end > start && this[end - 1] <= ' ') end--
+    while (start < end && this[start].isWhitespace()) start++
+    while (end > start && this[end - 1].isWhitespace()) end--
     if (end - start != normalizedKey.length) {
         for (i in start until end) {
             if (this[i].code >= ASCII_LIMIT) return substring(start, end).lowercase() == normalizedKey
@@ -1164,6 +1173,10 @@ private fun String.matchesNormalizedOsmKey(normalizedKey: String): Boolean {
 
 private const val ASCII_LIMIT = 128
 private const val ASCII_CASE_DELTA = 'a'.code - 'A'.code
+private val MOTORHOME_SITE_KEYS =
+    listOf("motorhome", "caravan", "caravans", "power_supply", "water_point", "sanitary_dump_station")
+private val MOTORHOME_REFUSAL_VALUES = setOf("no", "discouraged", "false", "none", "0")
+private const val SANITARY_DUMP_PREFIX = "sanitary_dump_station:"
 
 private val MOTORHOME_TOURISM_VALUES = setOf("caravan_site", "camp_site")
 private val MOTORHOME_AMENITY_VALUES = setOf("sanitary_dump_station", "water_point")

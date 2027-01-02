@@ -2078,4 +2078,253 @@ class MotorhomeDetailsAndSearchTest {
         assertNull(row("amenity/charging_station;parking").overnightSummary())
         assertNull(row("amenity/fuel;parking").overnightSummary())
     }
+
+    @Test
+    fun negativeMotorhomeOrUtilityFactsDoNotMakeNonOvernightPlaceAnOvernightSite() {
+        for (negativePlace in listOf(
+            "Restaurant" to
+                mapOf(
+                    "amenity" to "restaurant;fuel",
+                    "motorhome" to "no",
+                    "fee" to "no",
+                    "drinking_water" to "yes",
+                ),
+            "Parking" to
+                mapOf(
+                    "amenity" to "parking;fuel",
+                    "motorhome" to "no",
+                    "fee" to "no",
+                    "drinking_water" to "yes",
+                ),
+        )) {
+            val (categoryLabel, facts) = negativePlace
+            assertFalse(isMotorhomeSite(facts), facts.toString())
+            assertFalse(isMotorhomePlace(category = categoryLabel, facts = facts), facts.toString())
+            assertNull(OsmDetails.from(facts)?.waterPoint, facts.toString())
+
+            val amenity = facts.getValue("amenity")
+            val row =
+                SearchResult(
+                    place =
+                        PlaceRef(
+                            uri = "osm:way/7730",
+                            name = "Raststätte",
+                            point = ulm,
+                            osm = OsmId(OsmType.Way, 7730),
+                            category = categoryOf("amenity", amenity, null),
+                            source = PlaceSource.Map,
+                            facts = facts,
+                        ),
+                    kind = placeKindOf("amenity", amenity, null),
+                    osmDetails = OsmDetails.from(facts),
+                )
+            assertFalse(row.isOvernightPlace, facts.toString())
+            assertNull(row.overnightSummary(), facts.toString())
+        }
+
+        for (negativeFacts in listOf(
+            emptyMap(),
+            mapOf("amenity" to "parking", "motorhome" to "no", "fee" to "yes"),
+            mapOf("amenity" to "parking", "caravans" to "no"),
+            mapOf("amenity" to "parking", "caravan" to "discouraged"),
+            mapOf("amenity" to "parking", "motorhome" to "false"),
+            mapOf("amenity" to "parking", "motorhome" to "none"),
+            mapOf("amenity" to "parking", "motorhome" to ""),
+            mapOf("amenity" to "parking", "power_supply" to "no"),
+            mapOf("amenity" to "parking", "power_supply" to "0"),
+            mapOf("amenity" to "parking", "water_point" to "no"),
+            mapOf("amenity" to "parking", "water_point" to "yes;no"),
+            mapOf("amenity" to "parking", "sanitary_dump_station" to "no"),
+            mapOf("amenity" to "parking", "sanitary_dump_station" to "only;no"),
+            mapOf("amenity" to "parking", "sanitary_dump_station:grey_water" to "no"),
+            mapOf("amenity" to "parking", "sanitary_dump_station:grey_water" to "yes;no"),
+            mapOf(
+                "amenity" to "parking",
+                "sanitary_dump_station:grey_water" to "yes",
+                "Sanitary_dump_station:grey_water" to "no",
+            ),
+            mapOf("amenity" to "parking", "motorhome" to "yes;no"),
+            mapOf("amenity" to "parking", "motorhome" to "yes", "Motorhome" to "no"),
+        )) {
+            assertFalse(isMotorhomeSite(negativeFacts), negativeFacts.toString())
+        }
+    }
+
+    @Test
+    fun positiveMotorhomeSiteFactsAcceptSemicolonCaseSubkeysAndUnknownValues() {
+        for (positiveFacts in listOf(
+            mapOf("amenity" to "parking", "motorhome" to "yes"),
+            mapOf("amenity" to "parking", "motorhome" to "yes;designated"),
+            mapOf("amenity" to "parking", "Motorhome" to "yes"),
+            mapOf("amenity" to "parking", "motorhome" to "permit_required"),
+            mapOf("amenity" to "parking", "motorhome" to "no", "caravans" to "yes"),
+            mapOf("amenity" to "parking", "power_supply" to "cee_blue"),
+            mapOf("amenity" to "parking", "water_point" to "customers"),
+            mapOf("amenity" to "parking", "water_point" to "public"),
+            mapOf("amenity" to "parking", "sanitary_dump_station" to "only"),
+            mapOf("amenity" to "parking", "sanitary_dump_station:grey_water" to "customers"),
+            mapOf("amenity" to "parking", "sanitary_dump_station:black_water" to "yes"),
+            mapOf("amenity" to "parking", " Sanitary_dump_station:cassette " to "yes"),
+            mapOf("amenity" to "parking", "sanitary_dump_station" to "no", "sanitary_dump_station:grey_water" to "yes"),
+            mapOf(
+                "amenity" to "parking",
+                "sanitary_dump_station:grey_water" to "no",
+                "sanitary_dump_station:chemical_toilet" to "yes",
+            ),
+            mapOf("tourism" to "camp_site", "motorhome" to "no", "fee" to "no"),
+            mapOf("amenity" to "water_point", "motorhome" to "no"),
+        )) {
+            assertTrue(isMotorhomeSite(positiveFacts), positiveFacts.toString())
+        }
+
+        val designatedCarPark =
+            mapOf(
+                "amenity" to "parking",
+                "motorhome" to "yes;designated",
+                "fee" to "no",
+                "drinking_water" to "yes",
+            )
+        val designatedDetails = OsmDetails.from(designatedCarPark)
+        assertEquals("Drinking water", designatedDetails?.waterPoint)
+        val designatedRow =
+            SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "osm:way/7731",
+                        name = "Stellplatz am See",
+                        point = ulm,
+                        osm = OsmId(OsmType.Way, 7731),
+                        category = "Parking",
+                        source = PlaceSource.Map,
+                        facts = designatedCarPark,
+                    ),
+                kind = PlaceKind.Parking,
+                osmDetails = designatedDetails,
+            )
+        assertTrue(designatedRow.isOvernightPlace)
+        assertEquals(
+            OvernightRowSummary(priceText = "Free", hasPower = false, hasWater = true, hasDump = false),
+            designatedRow.overnightSummary(),
+        )
+    }
+
+    @Test
+    fun pinakesRowWithRawAmenityParkingCategoryIsSizedForVehicle() {
+        fun pinakesRow(
+            category: String,
+            maxHeight: String = "2.1",
+        ): SearchResult {
+            val facts = mapOf("maxheight" to maxHeight)
+            return SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "osm:way/7740",
+                        name = "City Garage",
+                        point = GeoPoint(-23.5534, -46.6907),
+                        osm = OsmId(OsmType.Way, 7740),
+                        category = category,
+                        source = PlaceSource.Pinakes,
+                        facts = facts,
+                    ),
+                kind = PlaceKind.Other,
+                osmDetails = OsmDetails.from(facts),
+            )
+        }
+
+        val parkingWithCharger = pinakesRow("amenity/parking;charging_station")
+        assertTrue(parkingWithCharger.isSizedForVehicle)
+        assertTrue(parkingWithCharger.tooSmallForVehicle(vehicleLengthMeters = null, vehicleHeightMeters = 2.5))
+
+        val parkingWithFuel = pinakesRow(" Amenity /fuel;parking")
+        assertTrue(parkingWithFuel.isSizedForVehicle)
+        assertTrue(parkingWithFuel.tooSmallForVehicle(vehicleLengthMeters = null, vehicleHeightMeters = 2.5))
+
+        val parkingLabelOnly = pinakesRow("Parking")
+        assertTrue(parkingLabelOnly.isSizedForVehicle)
+        assertTrue(parkingLabelOnly.tooSmallForVehicle(vehicleLengthMeters = null, vehicleHeightMeters = 2.5))
+
+        val parkingFacilityLabel = pinakesRow("Parking facility")
+        assertTrue(parkingFacilityLabel.isSizedForVehicle)
+        assertTrue(parkingFacilityLabel.tooSmallForVehicle(vehicleLengthMeters = null, vehicleHeightMeters = 2.5))
+
+        val restaurantWithFuel = pinakesRow("amenity/restaurant;fuel")
+        assertFalse(restaurantWithFuel.isSizedForVehicle)
+        assertFalse(restaurantWithFuel.tooSmallForVehicle(vehicleLengthMeters = null, vehicleHeightMeters = 2.5))
+
+        val pinakesTypeOnlyParking =
+            PinakesPlace(
+                uri = "osm:way/7741",
+                name = "Garage Paulista",
+                point = GeoPoint(-23.5534, -46.6907),
+                type = "ParkingFacility",
+                osm = OsmId(OsmType.Way, 7741),
+                collections = 1,
+                rank = 0,
+                typePath = emptyList(),
+            )
+        val unhiddenPinakes =
+            SearchRanking.rankWithMeta(
+                area = SearchArea(GeoPoint(-23.5534, -46.6907), zoom = 14.0, halfDiagonalMeters = 1_500.0),
+                query = "overnight",
+                photon = emptyList(),
+                category = OVERNIGHT_CATEGORY,
+                pinakes = listOf(pinakesTypeOnlyParking),
+                keptFacts = mapOf(OsmId(OsmType.Way, 7741) to mapOf("motorhome" to "yes", "maxheight" to "2.1")),
+            )
+        assertEquals(PlaceKind.Parking, unhiddenPinakes.results.single().kind)
+
+        val rankedPinakes =
+            SearchRanking.rankWithMeta(
+                area = SearchArea(GeoPoint(-23.5534, -46.6907), zoom = 14.0, halfDiagonalMeters = 1_500.0),
+                query = "overnight",
+                photon = emptyList(),
+                category = OVERNIGHT_CATEGORY,
+                pinakes = listOf(pinakesTypeOnlyParking),
+                keptFacts = mapOf(OsmId(OsmType.Way, 7741) to mapOf("motorhome" to "yes", "maxheight" to "2.1")),
+                vehicleHeightMeters = 2.5,
+            )
+        assertTrue(rankedPinakes.results.isEmpty())
+        assertEquals(1, rankedPinakes.hiddenTooShortCount)
+
+        // Online merge with a Photon match whose own tag gives PlaceKind.Other must still inherit Parking from card.type.
+        val photonBuilding =
+            PhotonPlace(
+                osm = OsmId(OsmType.Way, 7741),
+                name = "Garage Paulista",
+                point = GeoPoint(-23.5534, -46.6907),
+                osmKey = "amenity",
+                osmValue = "charging_station",
+                type = "amenity",
+                street = null,
+                houseNumber = null,
+                postcode = null,
+                city = "São Paulo",
+                state = null,
+                country = "Brazil",
+                rank = 0,
+            )
+        val mergedOnline =
+            SearchRanking.rankWithMeta(
+                area = SearchArea(GeoPoint(-23.5534, -46.6907), zoom = 14.0, halfDiagonalMeters = 1_500.0),
+                query = "parking",
+                photon = listOf(photonBuilding),
+                pinakes = listOf(pinakesTypeOnlyParking),
+                keptFacts = mapOf(OsmId(OsmType.Way, 7741) to mapOf("maxheight" to "2.1")),
+            )
+        assertEquals(PlaceKind.Parking, mergedOnline.results.single().kind)
+        assertTrue(mergedOnline.results.single().isSizedForVehicle)
+
+        val mergedOnlineHidden =
+            SearchRanking.rankWithMeta(
+                area = SearchArea(GeoPoint(-23.5534, -46.6907), zoom = 14.0, halfDiagonalMeters = 1_500.0),
+                query = "overnight",
+                photon = listOf(photonBuilding),
+                category = OVERNIGHT_CATEGORY,
+                pinakes = listOf(pinakesTypeOnlyParking),
+                keptFacts = mapOf(OsmId(OsmType.Way, 7741) to mapOf("motorhome" to "yes", "maxheight" to "2.1")),
+                vehicleHeightMeters = 2.5,
+            )
+        assertTrue(mergedOnlineHidden.results.isEmpty())
+        assertEquals(1, mergedOnlineHidden.hiddenTooShortCount)
+    }
 }

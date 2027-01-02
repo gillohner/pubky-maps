@@ -24,6 +24,7 @@ import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.SEASON_ALL_YEAR_VALUES
+import to.pubky.maps.place.amenityOsmCategoryValues
 import to.pubky.maps.place.defaultPlaceClock
 import to.pubky.maps.place.geoUri
 import to.pubky.maps.place.isAddressOrBuildingPlace
@@ -209,6 +210,8 @@ data class SearchResult(
             return isOvernightSiteKind ||
                 kind == PlaceKind.Parking ||
                 facts.osmTagValues("amenity").any { it in VEHICLE_SIZED_AMENITIES } ||
+                amenityOsmCategoryValues(place.category).any { it in VEHICLE_SIZED_AMENITIES } ||
+                place.category?.trim()?.lowercase() in VEHICLE_PARKING_CATEGORY_LABELS ||
                 to.pubky.maps.place
                     .isMotorhomePlace(category = place.category) ||
                 (
@@ -1214,7 +1217,12 @@ object SearchRanking {
             pinakesRank = card.rank,
             collections = card.collections,
             prominence = prominenceOf(card.type),
-            kind = if (card.stay != null) PlaceKind.StaySpot else placeKindOf(card.typePath),
+            kind =
+                if (card.stay != null) {
+                    PlaceKind.StaySpot
+                } else {
+                    placeKindOf(card)
+                },
             event = card.event,
             stay = card.stay,
         )
@@ -1347,7 +1355,7 @@ object SearchRanking {
             pinakesRank = card.rank,
             collections = card.collections,
             prominence = prominenceOf(place.osmKey, place.osmValue),
-            kind = placeKindOf(place.osmKey, place.osmValue, place.type).takeIf { it != PlaceKind.Other } ?: placeKindOf(card.typePath),
+            kind = placeKindOf(place.osmKey, place.osmValue, place.type).takeIf { it != PlaceKind.Other } ?: placeKindOf(card),
             event = card.event,
         )
     }
@@ -2025,6 +2033,7 @@ private fun List<SearchResult>.applyChargerFilter(filters: SearchFilters): List<
 
 private val OVERNIGHT_TOURISM_VALUES = setOf("caravan_site", "camp_site")
 private val VEHICLE_SIZED_AMENITIES = setOf("parking", "sanitary_dump_station", "water_point")
+private val VEHICLE_PARKING_CATEGORY_LABELS = setOf("parking", "parking facility")
 
 /** [categoryOf]'s labels for `highway=rest_area`, `highway=services`, `place=farm` and `landuse=farmyard`. */
 private val VEHICLE_STOP_CATEGORY_LABELS = setOf("rest area", "services", "farm", "farmyard")
@@ -2150,6 +2159,10 @@ private fun matchesCategoryTag(
     return value.osmTagValues().any { (normalizedKey to it) in categoryTagPairs }
 }
 
+private fun PinakesPlace.effectiveTypePath(): List<String> = typePath.ifEmpty { listOfNotNull(type) }
+
+private fun placeKindOf(card: PinakesPlace): PlaceKind = placeKindOf(card.effectiveTypePath())
+
 private fun pinakesOsmTag(
     card: PinakesPlace,
     facts: Map<String, String>,
@@ -2161,7 +2174,7 @@ private fun pinakesOsmTag(
             return normalized.key to values.joinToString(";")
         }
     }
-    val path = card.typePath.ifEmpty { listOfNotNull(card.type) }
+    val path = card.effectiveTypePath()
     val schemaTag =
         when {
             "RVPark" in path -> "tourism" to "caravan_site"

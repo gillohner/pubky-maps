@@ -737,6 +737,19 @@ class SearchCategoriesTest {
         val blankExactWithRefused = mapOf("fee" to "", "Fee" to "yes")
         assertEquals(listOf("yes"), blankExactWithRefused.osmTagValues("fee"))
         assertFalse(TagFacts(refused = mapOf("fee" to setOf("yes"))).admits(blankExactWithRefused))
+
+        val unicodeWhitespace =
+            mapOf(
+                "\u00A0motorhome" to "yes",
+                "Motorhome\u2003" to "designated",
+                "\u3000MOTORHOME\u00A0" to "no",
+            )
+        assertEquals(listOf("yes", "designated", "no"), unicodeWhitespace.osmTagValues("motorhome"))
+        assertEquals(listOf("yes", "designated", "no"), unicodeWhitespace.osmTagValues("\u00A0Motorhome\u2003"))
+        assertEquals(listOf("yes"), mapOf("\u00A0ä" to "yes").osmTagValues(" \u2003Ä\u00A0"))
+        assertEquals(emptyList(), mapOf("\u0000motorhome" to "yes").osmTagValues("motorhome"))
+        assertEquals(emptyList(), mapOf(" \u0000motorhome" to "yes").osmTagValues("motorhome"))
+        assertEquals(listOf("yes"), mapOf("\u0000motorhome" to "yes").osmTagValues("\u0000motorhome"))
     }
 
     @Test
