@@ -176,7 +176,7 @@ fun overnightSleepingRuleFor(
                 regionLabel = "Sweden",
                 summary =
                     "Public rest stops allow up to 24 hours on weekdays and longer at weekends, while " +
-                        "driving or parking off-road is illegal. $SIGNS_FIRST",
+                        "driving off-road is illegal. $SIGNS_FIRST",
                 source = "Naturvårdsverket (naturvardsverket.se)",
                 sourceUrl = SE_NATURVARDSVERKET_URL,
                 checkedDate = SLEEPING_RULES_CHECKED,
@@ -217,8 +217,8 @@ private fun swissSleepingRule(cantonCode: String?): OvernightSleepingRule? {
             }
 
             "OW" -> {
-                "One unpermitted night outside campsites is allowed at your own risk if no public or " +
-                    "private interests are affected. $SIGNS_FIRST"
+                "One night without a permit outside campsites is allowed at your own risk if no public " +
+                    "or private interests are affected. $SIGNS_FIRST"
             }
 
             "SZ" -> {
@@ -257,8 +257,8 @@ private fun swissSleepingRule(cantonCode: String?): OvernightSleepingRule? {
             }
 
             "TI" -> {
-                "Overnight stays in vehicles on public car parks and rest stops are prohibited under " +
-                    "cantonal law. $SIGNS_FIRST"
+                "Overnight stays in vehicles on public car parks and rest stops are prohibited. " +
+                    SIGNS_FIRST
             }
 
             "VS" -> {
@@ -355,9 +355,11 @@ private fun localTagRestrictionNotice(facts: Map<String, String>?): String? {
     val campingUnconditional = facts.osmTagValues("camping").filter { '@' !in it }
     val campingRestricted = facts.osmValuesWithConditionals("camping").any { it in RESTRICTIVE_OVERNIGHT_VALUES }
     if (campingRestricted) {
+        val plainNoCamping = "no" in campingUnconditional || "prohibited" in campingUnconditional
         return when {
-            overnightAllowed -> "OpenStreetMap tags: no camping here."
-            "no" in campingUnconditional || "prohibited" in campingUnconditional -> "OpenStreetMap tags: no overnight stays."
+            overnightAllowed && plainNoCamping -> "OpenStreetMap tags: no camping here."
+            overnightAllowed -> "OpenStreetMap tags restrict camping here."
+            plainNoCamping -> "OpenStreetMap tags: no overnight stays."
             else -> "OpenStreetMap tags restrict overnight stays."
         }
     }

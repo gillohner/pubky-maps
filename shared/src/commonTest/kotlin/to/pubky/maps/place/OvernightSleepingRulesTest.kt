@@ -82,6 +82,21 @@ class OvernightSleepingRulesTest {
             val other = overnightSleepingRuleFor("CH", canton)
             assertFalse("Bern" in (other?.summary ?: ""), "City of Bern must not appear in $canton")
         }
+
+        val se = overnightSleepingRuleFor("SE")
+        assertNotNull(se)
+        assertTrue("driving off-road is illegal." in (se.summary ?: "").lowercase())
+        assertFalse("or parking" in (se.summary ?: "").lowercase())
+
+        val ow = overnightSleepingRuleFor("CH", "OW")
+        assertNotNull(ow)
+        assertTrue("One night without a permit" in (ow.summary ?: ""))
+        assertFalse("unpermitted" in (ow.summary ?: "").lowercase())
+
+        val ti = overnightSleepingRuleFor("CH", "TI")
+        assertNotNull(ti)
+        assertTrue("prohibited." in (ti.summary ?: ""))
+        assertFalse("cantonal law" in (ti.summary ?: "").lowercase())
     }
 
     @Test
@@ -204,12 +219,30 @@ class OvernightSleepingRulesTest {
         val permitCamping = overnightSleepingRuleFor(parkingWith(mapOf("camping" to "permit")))
         assertTrue(permitCamping?.localTagNotice?.contains("restrict overnight", ignoreCase = true) == true)
 
-        // camping=no with overnight=yes is not an overnight ban.
+        // camping=no with overnight=yes is not an overnight ban; permit/conditional camping restricts rather than bans.
         val noCampingWithOvernightYes =
             overnightSleepingRuleFor(parkingWith(mapOf("overnight" to "yes", "camping" to "no")))
-        assertNotNull(noCampingWithOvernightYes?.localTagNotice)
-        assertTrue("no camping" in noCampingWithOvernightYes.localTagNotice.lowercase())
-        assertFalse("no overnight" in noCampingWithOvernightYes.localTagNotice.lowercase())
+        assertEquals("OpenStreetMap tags: no camping here.", noCampingWithOvernightYes?.localTagNotice)
+
+        val prohibitedCampingWithOvernightYes =
+            overnightSleepingRuleFor(parkingWith(mapOf("overnight" to "yes", "camping" to "prohibited")))
+        assertEquals("OpenStreetMap tags: no camping here.", prohibitedCampingWithOvernightYes?.localTagNotice)
+
+        val permitCampingWithOvernightYes =
+            overnightSleepingRuleFor(parkingWith(mapOf("overnight" to "yes", "camping" to "permit")))
+        assertEquals("OpenStreetMap tags restrict camping here.", permitCampingWithOvernightYes?.localTagNotice)
+
+        val conditionalCampingWithOvernightYes =
+            overnightSleepingRuleFor(
+                parkingWith(mapOf("overnight" to "yes", "camping:conditional" to "no @ (May-Sep)")),
+            )
+        assertEquals("OpenStreetMap tags restrict camping here.", conditionalCampingWithOvernightYes?.localTagNotice)
+
+        val inlineConditionalCampingWithOvernightYes =
+            overnightSleepingRuleFor(
+                parkingWith(mapOf("overnight" to "yes", "camping" to "no @ (May-Sep)")),
+            )
+        assertEquals("OpenStreetMap tags restrict camping here.", inlineConditionalCampingWithOvernightYes?.localTagNotice)
 
         for (tag in listOf(
             "motorhome" to "no",
