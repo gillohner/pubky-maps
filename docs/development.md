@@ -334,7 +334,9 @@ panel so the base light fills restore.
 Two tiny styles are served on the runner.
 
 - An area downloads from Settings → Offline maps until Ready, with at most 4 tile requests at a
-  time, the app's User-Agent and no tile twice.
+  time, the app's User-Agent and no tile twice; after the row is Ready, the check waits up to 15 s
+  for the async Overpass place-details request to reach the fixture log before running the
+  download assertions once (checked by `scripts/ci/emulator-offline-check.py` in the build job).
 - After the server moves its tiles to a new release, the app updates the area by itself, and no tile
   of the old release is linked to it afterwards (read from a copy of MapLibre's database).
 - With the server gone, the area draws in light and dark. The light style is served already expired,
