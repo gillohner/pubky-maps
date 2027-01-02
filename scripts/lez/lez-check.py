@@ -1952,7 +1952,13 @@ class BuildLezTests(unittest.TestCase):
                     osm_all, fr_all, nl_all, es_zones=es_all, extra_zones=extra_all,
                     reference_path=pathlib.Path(td) / "does-not-exist.tsv.gz",
                 )
-            with self.assertRaisesRegex(RuntimeError, "Empty --reference-lez"):
+            # An empty --reference-lez fails before any source is fetched (this test stays offline).
+            from unittest import mock
+
+            with (
+                mock.patch.object(build_lez, "http_get", side_effect=AssertionError("fetched a source")),
+                self.assertRaisesRegex(RuntimeError, "Empty --reference-lez"),
+            ):
                 build_lez.main(["--reference-lez", ""])
 
             # Default comparison uses the bundled repository lez.tsv.gz when present.

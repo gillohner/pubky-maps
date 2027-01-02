@@ -3458,6 +3458,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Fail instead of warning when a cut zone's source polygon differs from excluded-motorway-cuts.tsv.",
     )
     args = parser.parse_args(argv)
+    # Checked before any source is fetched, so an empty --reference-lez fails at once and offline.
+    ref_arg = str(args.reference_lez).strip()
+    if not ref_arg:
+        raise RuntimeError("Empty --reference-lez path; pass 'none' to disable reference checks")
+    reference_path = None if ref_arg.lower() == "none" else pathlib.Path(ref_arg)
 
     source_hashes: dict[str, str] = {}
     if args.write_cuts:
@@ -3524,10 +3529,6 @@ def main(argv: list[str] | None = None) -> int:
 
     osm_zones = parse_overpass_zones(overpass_json, uba, args.date, darmstadt_json)
 
-    ref_arg = str(args.reference_lez).strip()
-    if not ref_arg:
-        raise RuntimeError("Empty --reference-lez path; pass 'none' to disable reference checks")
-    reference_path = None if ref_arg.lower() == "none" else pathlib.Path(ref_arg)
     merged = merge_official_and_osm(
         osm_zones,
         fr_zones,
