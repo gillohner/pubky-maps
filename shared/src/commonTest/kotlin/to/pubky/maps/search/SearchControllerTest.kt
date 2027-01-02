@@ -9293,6 +9293,90 @@ class SearchControllerTest {
         }
 
     @Test
+    fun selectRecentWithTextEntryClearsOvernightAwaitingAreaAnswer() =
+        runTest {
+            val emptyArea =
+                SearchArea(
+                    centre = GeoPoint(46.0, 9.0),
+                    zoom = 15.0,
+                    halfDiagonalMeters = 2_500.0,
+                    view = GeoBox(8.99, 45.99, 9.01, 46.01),
+                )
+            val camp =
+                PhotonPlace(
+                    osm = OsmId(OsmType.Node, 90951),
+                    name = "Camping Lido",
+                    point = GeoPoint(47.37, 8.54),
+                    osmKey = "tourism",
+                    osmValue = "caravan_site",
+                    type = "caravan_site",
+                    street = null,
+                    houseNumber = null,
+                    postcode = null,
+                    city = null,
+                    state = null,
+                    country = null,
+                    rank = 1,
+                )
+            var gate: CompletableDeferred<Unit>? = null
+            val search =
+                object : PlaceSearch {
+                    override suspend fun photon(
+                        query: String,
+                        area: SearchArea,
+                        within: GeoBox?,
+                    ): SourceAnswer<List<PhotonPlace>> {
+                        gate?.await()
+                        return SourceAnswer.Answered(
+                            if (area.centre == emptyArea.centre) emptyList() else listOf(camp),
+                            "photon",
+                        )
+                    }
+
+                    override suspend fun pinakes(
+                        query: String,
+                        area: SearchArea,
+                        viewer: String?,
+                        within: GeoBox?,
+                        filters: SearchFilters,
+                    ): SourceAnswer<PinakesAnswer> {
+                        gate?.await()
+                        return SourceAnswer.Answered(PinakesAnswer(), "pinakes")
+                    }
+
+                    override suspend fun overpassCategory(
+                        category: SearchCategory,
+                        area: SearchArea,
+                    ): SourceAnswer<List<OfflinePlace>> {
+                        gate?.await()
+                        return SourceAnswer.Answered(emptyList(), "overpass")
+                    }
+                }
+            val c = SearchController(search, InMemoryRecentSearchStore(), this, io = UnconfinedTestDispatcher(testScheduler))
+            c.searchOvernight(area)
+            advanceUntilIdle()
+            assertEquals(
+                "Camping Lido",
+                c.state.value.focusedOvernightResult
+                    ?.place
+                    ?.title,
+            )
+
+            gate = CompletableDeferred()
+            c.mapMovedByUser()
+            c.searchThisArea(emptyArea)
+            runCurrent()
+            assertTrue(c.state.value.overnightAwaitingAreaAnswer)
+
+            c.selectRecent(RecentSearch("cafe"), area)
+            runCurrent()
+            assertFalse(c.state.value.overnightAwaitingAreaAnswer)
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertFalse(c.state.value.overnightAwaitingAreaAnswer)
+        }
+
+    @Test
     fun overnightFilterAndScopeTappedBeforeTheNewAreaAnswersListTheAnswersInHandForIt() =
         runTest {
             val view1 = GeoBox(8.30, 47.04, 8.36, 47.07)

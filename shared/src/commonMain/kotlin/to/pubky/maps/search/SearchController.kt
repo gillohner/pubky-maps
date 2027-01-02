@@ -1727,6 +1727,7 @@ class SearchController(
                     overnightView = false,
                     focusedOvernightUri = null,
                     heldOvernightUri = null,
+                    overnightAwaitingAreaAnswer = false,
                     overnightFocusMovedFor = it.overnightFocusPicks,
                     searchedThisArea = false,
                     nearestOvernightElsewhere = null,
