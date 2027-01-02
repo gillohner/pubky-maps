@@ -4237,6 +4237,7 @@ class PrivateRoutesTest {
                     if (failScans > 0) {
                         failScans--
                         listCalls++
+                        lastLimit = limit
                         throw scanFailure
                     }
                     val scan = super.privateRoutes(limit, knownEditIds)
@@ -4961,6 +4962,158 @@ class PrivateRoutesTest {
             assertEquals(5, setup.fakeWrites.listCalls, "after a network error, coming back online asks again")
             assertFalse(setup.writeStore.privateRoutesCheckDue())
             assertFalse(setup.writes.privateRoutesHidden.value, "the hidden-routes note goes")
+        }
+
+    @Test
+    fun deletingAnotherRouteClearsRefusedOneItemCheckForReconnectAndRetry() =
+        runTest {
+            val setup =
+                FailedScanSetup(
+                    me,
+                    backgroundScope,
+                    StandardTestDispatcher(testScheduler),
+                    listOf("Ridge", "Pass"),
+                    listOf("Ridge"),
+                )
+            setup.failScans = 2
+            runCurrent()
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+            assertEquals(2, setup.fakeWrites.listCalls)
+
+            // Turn Experimental off: the 1-item check is refused and stays quiet on reconnect.
+            setup.scanFailure = CoreFailure.Other("alpha homeserver refuses /priv")
+            setup.failScans = 1
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(3, setup.fakeWrites.listCalls, "the 1-item check was refused")
+            assertEquals(1, setup.fakeWrites.lastLimit)
+            assertTrue(setup.writeStore.privateRoutesCheckDue())
+            assertTrue(setup.writes.privateRoutesHidden.value)
+
+            val online = setup.account.value as AccountState.SignedIn
+            setup.account.value = online.copy(connection = Connection.Offline)
+            runCurrent()
+            setup.account.value = online.copy(connection = Connection.Online)
+            runCurrent()
+            assertEquals(3, setup.fakeWrites.listCalls, "refused check stays quiet on reconnect")
+
+            // Deleting a second route clears the refusal even before setTypedPostsEnabled(true) runs:
+            // with Experimental already enabled in settings, deleting Pass resets the refusal, and a
+            // network failure on the resulting 1-item check retries on reconnect.
+            setup.failScans = 1
+            setup.typedPostsOn = true
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Pass"), "Pass")
+            runCurrent()
+            assertTrue(setup.fakeWrites.stored.isEmpty())
+            assertEquals(4, setup.fakeWrites.listCalls, "follow-up scan fails after deleting the second route")
+            assertTrue(setup.writeStore.privateRoutesCheckDue())
+
+            setup.scanFailure = CoreFailure.Network("transient")
+            setup.failScans = 1
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(5, setup.fakeWrites.listCalls, "Experimental off after second delete: refusal cleared, 1-item check runs")
+            assertEquals(1, setup.fakeWrites.lastLimit)
+            assertTrue(setup.writeStore.privateRoutesCheckDue(), "network error keeps check due")
+
+            setup.account.value = online.copy(connection = Connection.Offline)
+            runCurrent()
+            setup.account.value = online.copy(connection = Connection.Online)
+            runCurrent()
+            assertEquals(6, setup.fakeWrites.listCalls, "reconnect retries the network-failed 1-item check")
+            assertEquals(1, setup.fakeWrites.lastLimit)
+            assertFalse(setup.writeStore.hasPrivateRoutes())
+            assertFalse(setup.writeStore.privateRoutesCheckDue())
+            assertFalse(setup.writes.privateRoutesHidden.value, "the hidden-routes note goes")
+        }
+
+    @Test
+    fun switchingExperimentalOnThenOffClearsRefusedOneItemCheck() =
+        runTest {
+            // 1. Online toggle on then off clears the refusal so the 1-item check runs and retries on flush.
+            val setup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            setup.failScans = 2
+            runCurrent()
+            setup.writes.deletePrivateRoute(setup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+
+            setup.scanFailure = CoreFailure.Other("alpha homeserver refuses /priv")
+            setup.failScans = 1
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(3, setup.fakeWrites.listCalls, "the 1-item check was refused")
+            assertTrue(setup.writeStore.privateRoutesCheckDue())
+
+            // Switching Experimental on and back off clears the refusal while keeping the due check.
+            setup.failScans = 1
+            setup.typedPostsOn = true
+            setup.writes.setTypedPostsEnabled(true)
+            runCurrent()
+            assertEquals(4, setup.fakeWrites.listCalls, "switching Experimental on starts a full scan")
+
+            setup.scanFailure = CoreFailure.Network("transient")
+            setup.failScans = 1
+            setup.typedPostsOn = false
+            setup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(5, setup.fakeWrites.listCalls, "switching Experimental off runs the 1-item check again")
+            assertEquals(1, setup.fakeWrites.lastLimit)
+            assertTrue(setup.writeStore.privateRoutesCheckDue())
+
+            setup.writes.flush()
+            runCurrent()
+            assertEquals(6, setup.fakeWrites.listCalls, "flush retries after the new network failure")
+            assertEquals(1, setup.fakeWrites.lastLimit)
+            assertFalse(setup.writeStore.hasPrivateRoutes())
+            assertFalse(setup.writeStore.privateRoutesCheckDue())
+            assertFalse(setup.writes.privateRoutesHidden.value, "the hidden-routes note goes")
+
+            // 2. Toggling Experimental on then off while offline also clears the refusal for when the phone returns online.
+            val offlineSetup =
+                FailedScanSetup(me, backgroundScope, StandardTestDispatcher(testScheduler), listOf("Ridge"), listOf("Ridge"))
+            offlineSetup.failScans = 2
+            runCurrent()
+            offlineSetup.writes.deletePrivateRoute(offlineSetup.uris.getValue("Ridge"), "Ridge")
+            runCurrent()
+
+            offlineSetup.scanFailure = CoreFailure.Other("alpha homeserver refuses /priv")
+            offlineSetup.failScans = 1
+            offlineSetup.typedPostsOn = false
+            offlineSetup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(3, offlineSetup.fakeWrites.listCalls, "the 1-item check was refused")
+
+            val online = offlineSetup.account.value as AccountState.SignedIn
+            offlineSetup.account.value = online.copy(connection = Connection.Offline)
+            runCurrent()
+            offlineSetup.typedPostsOn = true
+            offlineSetup.writes.setTypedPostsEnabled(true)
+            runCurrent()
+            offlineSetup.typedPostsOn = false
+            offlineSetup.writes.setTypedPostsEnabled(false)
+            runCurrent()
+            assertEquals(3, offlineSetup.fakeWrites.listCalls, "offline toggles send nothing")
+
+            offlineSetup.scanFailure = CoreFailure.Network("transient")
+            offlineSetup.failScans = 1
+            offlineSetup.account.value = online.copy(connection = Connection.Online)
+            runCurrent()
+            assertEquals(4, offlineSetup.fakeWrites.listCalls, "returning online after offline toggle runs the 1-item check")
+            assertEquals(1, offlineSetup.fakeWrites.lastLimit)
+            assertTrue(offlineSetup.writeStore.privateRoutesCheckDue())
+
+            offlineSetup.writes.flush()
+            runCurrent()
+            assertEquals(5, offlineSetup.fakeWrites.listCalls, "flush retries after the network failure")
+            assertEquals(1, offlineSetup.fakeWrites.lastLimit)
+            assertFalse(offlineSetup.writeStore.hasPrivateRoutes())
+            assertFalse(offlineSetup.writeStore.privateRoutesCheckDue())
+            assertFalse(offlineSetup.writes.privateRoutesHidden.value, "the hidden-routes note goes")
         }
 
     private open class FakePrivateRouteWrites(
