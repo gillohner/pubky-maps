@@ -786,6 +786,67 @@ class RegionSearchFileTest {
     }
 
     @Test
+    fun placesByTagsAdmitsEachValueOfASemicolonListAndSkipsSubstrings() {
+        val dbPath = File(dir, "category-semicolon.search.db")
+        DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->
+            db.createStatement().use { st ->
+                listOf(
+                    "PRAGMA application_id = ${RegionSearchFile.APPLICATION_ID}",
+                    "PRAGMA user_version = ${RegionSearchFile.FORMAT}",
+                    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                    "CREATE TABLE kind (id INTEGER PRIMARY KEY, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, " +
+                        "line INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE cell (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, places INTEGER NOT NULL)",
+                    "CREATE TABLE place (id INTEGER PRIMARY KEY, name TEXT NOT NULL, alt TEXT, osm_type INTEGER NOT NULL, " +
+                        "osm_id INTEGER NOT NULL, kind INTEGER NOT NULL, lat INTEGER NOT NULL, lon INTEGER NOT NULL, " +
+                        "locality INTEGER, street INTEGER, number TEXT, area INTEGER)",
+                    "CREATE TABLE details (osm_id INTEGER NOT NULL, osm_type INTEGER NOT NULL, facts TEXT NOT NULL, " +
+                        "PRIMARY KEY (osm_id, osm_type)) WITHOUT ROWID",
+                    "INSERT INTO meta VALUES ('west','80000000'),('south','470000000'),('east','80200000'),('north','470200000')",
+                    "INSERT INTO kind VALUES " +
+                        "(1,'amenity','cafe',0,1)," +
+                        "(2,'amenity','restaurant;cafe',0,1)," +
+                        "(3,'amenity','Cafe ; bar',0,1)," +
+                        "(4,'amenity','internet_cafe',0,1)," +
+                        "(5,'shop','cafe;bakery',0,1)," +
+                        "(6,'amenity','fuel;car_wash',0,2)",
+                    "INSERT INTO cell VALUES (897862000, 1, 7)",
+                    "INSERT INTO place VALUES " +
+                        "(1,'Café Plain',NULL,0,201,1,470010000,80010000,NULL,NULL,NULL,NULL)," +
+                        "(2,'喫茶 みどり',NULL,0,202,2,470011000,80011000,NULL,NULL,NULL,NULL)," +
+                        "(3,'Padaria São Jorge',NULL,0,203,3,470012000,80012000,NULL,NULL,NULL,NULL)," +
+                        "(4,'Net Corner',NULL,0,204,4,470013000,80013000,NULL,NULL,NULL,NULL)," +
+                        "(5,'Bakery Shop',NULL,0,205,5,470014000,80014000,NULL,NULL,NULL,NULL)," +
+                        "(6,'Posto Lava',NULL,0,206,6,470015000,80015000,NULL,NULL,NULL,NULL)," +
+                        "(7,'Wash Only',NULL,0,207,6,470016000,80016000,NULL,NULL,NULL,NULL)",
+                    "INSERT INTO details VALUES " +
+                        "(206,0,'{\"fuel:lpg\":\"yes\"}')," +
+                        "(207,0,'{\"fuel:lpg\":\"no\"}')",
+                ).forEach(st::execute)
+            }
+        }
+        val custom = RegionSearchFile.open(JdbcSqliteReader(dbPath.toOkioPath()))
+        try {
+            val box = GeoBox(west = 8.0, south = 47.0, east = 8.005, north = 47.005)
+            val area = SearchArea(GeoPoint(47.001, 8.001), zoom = 15.0, halfDiagonalMeters = 1_500.0, view = box)
+            val cafes = custom.placesByTags(listOf(OsmTag("amenity", "cafe")), area)
+            assertEquals(setOf(node(201), node(202), node(203)), cafes.mapNotNull { it.osm }.toSet(), cafes.toString())
+            assertEquals("restaurant;cafe", cafes.single { it.osm == node(202) }.value)
+            val restaurants = custom.placesByTags(listOf(OsmTag("amenity", "restaurant")), area)
+            assertEquals(listOf(node(202)), restaurants.map { it.osm })
+            val lpg =
+                custom.placesByTags(
+                    tags = listOf(OsmTag("amenity", "fuel")),
+                    area = area,
+                    requiredFacts = mapOf("fuel:lpg" to setOf("yes", "only")),
+                )
+            assertEquals(listOf(node(206)), lpg.map { it.osm })
+        } finally {
+            custom.close()
+        }
+    }
+
+    @Test
     fun corruptCoordinatesAndNonPositiveOsmIdsAreSkippedAcrossRegionQueries() {
         val dbPath = File(dir, "corrupt-region.search.db")
         DriverManager.getConnection("jdbc:sqlite:${dbPath.path}").use { db ->

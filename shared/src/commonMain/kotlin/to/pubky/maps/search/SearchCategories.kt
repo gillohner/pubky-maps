@@ -163,9 +163,10 @@ private fun mergeRequiredFacts(
 
 /**
  * The facts a place of one tag of a category must carry ([required]: each key with one of its
- * values, or an empty set when the key only needs to be present) and must not carry ([refused]: no
- * key with one of its values). A fact the place does not state fails [required] and passes
- * [refused]: unknown stays in.
+ * values and no `no` in its `;` list unless `no` is one of them, or an empty set when the key only
+ * needs a value; see [matchesRequiredFacts]) and must not carry ([refused]: no key with one of its
+ * values). A fact the place does not state, or states blank, fails [required] and passes [refused]:
+ * unknown stays in.
  */
 data class TagFacts(
     val required: Map<String, Set<String>> = emptyMap(),

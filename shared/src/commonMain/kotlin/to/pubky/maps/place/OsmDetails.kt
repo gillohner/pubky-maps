@@ -846,27 +846,58 @@ internal fun formatPowerKw(kw: Double): String {
     }
 }
 
-/** Whether a place with [category], Pinakes [osmCategory], or [facts] is an EV charging station. */
+/**
+ * Whether a place with [category], Pinakes [osmCategory], or [facts] is an EV charging station, also one whose
+ * `amenity` is a `;` list such as `parking;charging_station`.
+ */
 internal fun isChargingStation(
     category: String? = null,
     osmCategory: String? = null,
     facts: Map<String, String>? = null,
-): Boolean =
-    facts?.get("amenity")?.trim() == "charging_station" ||
-        osmCategory == "amenity/charging_station" ||
-        category == "Charging station" ||
-        category == "amenity/charging_station"
+): Boolean = isAmenity("charging_station", "Charging station", category, osmCategory, facts)
 
-/** Whether a place with [category], Pinakes [osmCategory], or [facts] is a petrol/fuel station. */
+/**
+ * Whether a place with [category], Pinakes [osmCategory], or [facts] is a petrol/fuel station, also one whose
+ * `amenity` is a `;` list such as `fuel;car_wash`.
+ */
 internal fun isFuelStation(
     category: String? = null,
     osmCategory: String? = null,
     facts: Map<String, String>? = null,
+): Boolean = isAmenity("fuel", "Petrol station", category, osmCategory, facts)
+
+/**
+ * Whether the first `amenity` value in [facts] (the one [to.pubky.maps.search.categoryOf] names the place by) is
+ * neither `charging_station` nor `fuel`, as in `parking;charging_station`: a car park first that also has a
+ * charger, so its search row keeps the overnight price and utility line a charger or petrol station drops.
+ */
+internal fun isNamedByOtherAmenity(facts: Map<String, String>?): Boolean {
+    val first = facts?.osmTagValues("amenity")?.firstOrNull() ?: return false
+    return first != "charging_station" && first != "fuel"
+}
+
+private fun isAmenity(
+    value: String,
+    label: String,
+    category: String?,
+    osmCategory: String?,
+    facts: Map<String, String>?,
 ): Boolean =
-    facts?.get("amenity")?.trim() == "fuel" ||
-        osmCategory == "amenity/fuel" ||
-        category == "Petrol station" ||
-        category == "amenity/fuel"
+    facts?.osmTagValues("amenity")?.contains(value) == true ||
+        isAmenityOsmCategory(value, osmCategory) ||
+        isAmenityOsmCategory(value, category) ||
+        category == label
+
+/** Whether [osmCategory] is `amenity/<value>`, also with a `;` list such as `amenity/parking;<value>`. */
+private fun isAmenityOsmCategory(
+    value: String,
+    osmCategory: String?,
+): Boolean {
+    if (osmCategory == null) return false
+    val slash = osmCategory.indexOf('/')
+    if (slash <= 0 || osmCategory.substring(0, slash).trim().lowercase() != "amenity") return false
+    return value in osmCategory.substring(slash + 1).osmTagValues()
+}
 
 /** Whether a place with [facts] is a motorhome/camping/service place whose `drinking_water` tag is relevant. */
 internal fun isMotorhomeSite(facts: Map<String, String>): Boolean =
@@ -921,7 +952,8 @@ private fun isMotorhomeOsmCategory(osmCategory: String?): Boolean {
 /**
  * Concise charger/fuel summary for a search result row: plugs (or [PLUG_NOT_KNOWN] when missing on a
  * charging station), fuel types (including LPG and AdBlue), operator (when not already in [title]),
- * fee, and payment methods. Null for non-charger/non-fuel places without sockets or fuels.
+ * fee (unless [includeFee] is false), and payment methods. Null for non-charger/non-fuel places without
+ * sockets or fuels.
  */
 internal fun chargerFuelSummaryText(
     title: String,
@@ -930,11 +962,12 @@ internal fun chargerFuelSummaryText(
     osm: OsmDetails?,
     includeMissingPlug: Boolean = true,
     includeFuels: Boolean = true,
+    includeFee: Boolean = true,
 ): String? {
     val sockets = osm?.sockets.orEmpty()
     val fuels = if (includeFuels) osm?.fuels.orEmpty() else emptyList()
     val operatorPart = osm?.operator?.takeIf { op -> !title.contains(op, ignoreCase = true) }
-    val feePart = osm?.fee
+    val feePart = osm?.fee?.takeIf { includeFee }
     val payPart = osm?.let { (it.payments + it.bitcoin).distinct() }?.takeIf { it.isNotEmpty() }?.joinToString(", ")
     if (!isChargingStation && !isFuelStation && sockets.isEmpty() && fuels.isEmpty()) return null
     val plugsPart =
@@ -1014,7 +1047,17 @@ internal fun placeDetailsSummaryText(
     includeOvernightAmenities: Boolean = true,
     unit: DistanceUnit,
 ): String? {
-    val chargerFuel = chargerFuelSummaryText(title, isChargingStation, isFuelStation, osm, includeMissingPlug, includeFuels)
+    // With the overnight line shown above ([includeOvernightAmenities] false), it already says the price.
+    val chargerFuel =
+        chargerFuelSummaryText(
+            title,
+            isChargingStation,
+            isFuelStation,
+            osm,
+            includeMissingPlug,
+            includeFuels,
+            includeFee = includeOvernightAmenities,
+        )
     if (!isMotorhomePlace && osm?.hasMotorhomeFacts != true) return chargerFuel
     val feePart = if (chargerFuel != null || !includeOvernightAmenities) null else osm?.fee
     val powerPart =

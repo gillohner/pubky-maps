@@ -230,6 +230,17 @@ class SearchCategoriesTest {
         assertFalse(keyPresent.admits(emptyMap()))
         assertFalse(keyPresent.admits(mapOf("motorhome" to "yes", "access" to "private")))
         assertTrue(TagFacts(required = mapOf("motorhome" to setOf("Yes"))).admits(mapOf("motorhome" to "yes")))
+        // A blank or `;`-only value is no value where any value would do (as where values are asked).
+        assertFalse(keyPresent.admits(mapOf("motorhome" to "")))
+        assertFalse(keyPresent.admits(mapOf("motorhome" to " ; ")))
+        assertFalse(overnight.admits("amenity", "parking", mapOf("motorhome" to " ; ")))
+        // A `no` in a mixed list wins over its `yes`, unless `no` is what the rule asks for.
+        assertFalse(overnight.admits("amenity", "parking", mapOf("motorhome" to "yes;no")))
+        assertFalse(overnight.admits("amenity", "parking", mapOf("motorhome" to "No; designated")))
+        assertTrue(overnight.admits("amenity", "parking", mapOf("motorhome" to "yes;designated")))
+        assertFalse(mapOf("fuel:lpg" to "yes;no").matchesRequiredFacts(mapOf("fuel:lpg" to setOf("yes", "only"))))
+        assertTrue(mapOf("fuel:lpg" to "only").matchesRequiredFacts(mapOf("fuel:lpg" to setOf("yes", "only"))))
+        assertTrue(mapOf("oneway" to "yes;no").matchesRequiredFacts(mapOf("oneway" to setOf("no"))))
 
         // The map's tiles hold no motorhome tags: it marks only the motorhome sites, the list has the rest.
         val results =

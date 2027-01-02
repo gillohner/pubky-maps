@@ -4,6 +4,10 @@ import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
 import to.pubky.maps.links.GeoPoint
+import to.pubky.maps.osm.OsmSiteKind
+import to.pubky.maps.osm.osmSiteKindForTags
+import to.pubky.maps.osm.osmSiteKindOfCardCategory
+import to.pubky.maps.osm.primaryPoiTag
 import to.pubky.maps.place.PlacePageState
 import to.pubky.maps.place.PlacePerson
 import to.pubky.maps.place.PlacePost
@@ -15,21 +19,31 @@ private const val SLEPT_HERE_PREFIX = "Slept here · "
 private const val STAR_PREFIX = "★ "
 private val MIN_NIGHT_DATE = LocalDate(2020, 1, 1)
 
-private val OVERNIGHT_STAY_OSM_TOURISM = setOf("caravan_site", "camp_site")
-private val OVERNIGHT_STAY_CARD_CATEGORIES = setOf("tourism/caravan_site", "tourism/camp_site", "amenity/parking")
-private val OVERNIGHT_STAY_SCHEMA_TYPES = setOf("rvpark", "campground", "parkingfacility", "parking")
+private val OVERNIGHT_STAY_SCHEMA_TYPES =
+    mapOf(
+        "rvpark" to OsmSiteKind.CaravanSite,
+        "caravan_site" to OsmSiteKind.CaravanSite,
+        "campground" to OsmSiteKind.CampSite,
+        "camp_site" to OsmSiteKind.CampSite,
+        "parkingfacility" to OsmSiteKind.Parking,
+        "parking" to OsmSiteKind.Parking,
+    )
 private val OVERNIGHT_STAY_PLACE_LABELS =
-    setOf(
-        "caravan site",
-        "motorhome site",
-        "campsite",
-        "camp site",
-        "parking",
-        "car park",
-        "parking lot",
-        "tourism/caravan_site",
-        "tourism/camp_site",
-        "amenity/parking",
+    mapOf(
+        "caravan site" to OsmSiteKind.CaravanSite,
+        "motorhome site" to OsmSiteKind.CaravanSite,
+        "rvpark" to OsmSiteKind.CaravanSite,
+        "rv park" to OsmSiteKind.CaravanSite,
+        "tourism/caravan_site" to OsmSiteKind.CaravanSite,
+        "campsite" to OsmSiteKind.CampSite,
+        "camp site" to OsmSiteKind.CampSite,
+        "campground" to OsmSiteKind.CampSite,
+        "tourism/camp_site" to OsmSiteKind.CampSite,
+        "parking" to OsmSiteKind.Parking,
+        "car park" to OsmSiteKind.Parking,
+        "parking lot" to OsmSiteKind.Parking,
+        "parking facility" to OsmSiteKind.Parking,
+        "amenity/parking" to OsmSiteKind.Parking,
     )
 
 /** How quiet a night's stop was. */
@@ -134,19 +148,40 @@ fun PlacePageState.isOvernightStayPlace(): Boolean =
  */
 fun isBareGeoPoint(uri: String): Boolean = uri.startsWith("geo:", ignoreCase = true) && '?' !in uri && geoLinkPoint(uri) != null
 
-/** Returns true when [PlacePageState] is a motorhome site, campsite or car park of a map or a card. */
-fun PlacePageState.isOvernightSite(): Boolean {
-    val facts = osmFacts
-    if (facts != null) {
-        val tourism = facts["tourism"]?.trim()?.lowercase()
-        val amenity = facts["amenity"]?.trim()?.lowercase()
-        if (tourism in OVERNIGHT_STAY_OSM_TOURISM || amenity == "parking") return true
+/** Returns the [OsmSiteKind] when [PlacePageState] is a motorhome site, campsite or car park; null otherwise. */
+fun PlacePageState.overnightSiteKind(): OsmSiteKind? {
+    osmFacts?.takeIf { it.isNotEmpty() }?.let { facts ->
+        osmSiteKindForTags(facts)?.let { return it }
+        if (primaryPoiTag(facts) != null) return null
     }
-    if (card?.category?.trim()?.lowercase() in OVERNIGHT_STAY_CARD_CATEGORIES) return true
-    if (card?.type?.trim()?.lowercase() in OVERNIGHT_STAY_SCHEMA_TYPES) return true
-    if (card?.typePath?.any { it.trim().lowercase() in OVERNIGHT_STAY_SCHEMA_TYPES } == true) return true
-    return place.category?.trim()?.lowercase() in OVERNIGHT_STAY_PLACE_LABELS
+    card?.let { c ->
+        if (c.facts.isNotEmpty()) {
+            val effectiveFacts = localOsmEdit?.patch?.applyTo(c.facts) ?: c.facts
+            osmSiteKindForTags(effectiveFacts)?.let { return it }
+            if (primaryPoiTag(effectiveFacts) != null) return null
+        }
+        val schemaKind =
+            c.type
+                ?.trim()
+                ?.lowercase()
+                ?.let { OVERNIGHT_STAY_SCHEMA_TYPES[it] }
+                ?: c.typePath.firstNotNullOfOrNull { OVERNIGHT_STAY_SCHEMA_TYPES[it.trim().lowercase()] }
+        c.category
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { raw ->
+                return osmSiteKindOfCardCategory(raw) ?: schemaKind
+            }
+        schemaKind?.let { return it }
+    }
+    return place.category
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { raw -> osmSiteKindOfCardCategory(raw) ?: OVERNIGHT_STAY_PLACE_LABELS[raw.lowercase()] }
 }
+
+/** Returns true when [PlacePageState] is a motorhome site, campsite or car park of a map or a card. */
+fun PlacePageState.isOvernightSite(): Boolean = overnightSiteKind() != null
 
 /** Default night date offered when opening Slept here (yesterday relative to [today]). */
 fun defaultSleptNightDate(today: LocalDate): LocalDate = today.minus(DatePeriod(days = 1))

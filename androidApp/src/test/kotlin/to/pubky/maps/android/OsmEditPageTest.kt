@@ -9,11 +9,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -63,6 +66,7 @@ import to.pubky.maps.osm.OsmEdits
 import to.pubky.maps.osm.OsmEditsWaiting
 import to.pubky.maps.osm.OsmElementSnapshot
 import to.pubky.maps.osm.OsmPlaceFormState
+import to.pubky.maps.osm.OsmSiteKind
 import to.pubky.maps.osm.OsmTagConflict
 import to.pubky.maps.osm.OsmTokenResult
 import to.pubky.maps.osm.OsmUser
@@ -71,6 +75,7 @@ import to.pubky.maps.osm.StoredOsmConflict
 import to.pubky.maps.osm.WaitingOsmEdit
 import to.pubky.maps.osm.WaitingOsmEditStatus
 import to.pubky.maps.osm.notesAndEditsWaitingSummary
+import to.pubky.maps.osm.yesNoChipTag
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
 import to.pubky.maps.place.PlacePageState
@@ -773,6 +778,380 @@ class OsmEditPageTest {
             signedOutReached.complete(Unit)
             assertTrue(ui.controller.state.value is OsmAccountState.SignedOut)
         }
+    }
+
+    @Test
+    fun campsiteShowsServicesWithUnmappedNoteAndSubmitsPatch() {
+        val campTarget =
+            OsmEditTarget(
+                OsmId(OsmType.Node, 808),
+                "Karura Camp",
+                GeoPoint(-1.251, 36.832),
+                OsmSiteKind.CampSite,
+            )
+        val snapshot =
+            OsmElementSnapshot(
+                osm = campTarget.osm,
+                version = 3,
+                latText = "-1.251",
+                lonText = "36.832",
+                tags =
+                    mapOf(
+                        "tourism" to "camp_site",
+                        "name" to "Karura Camp",
+                        "fee" to "15 EUR",
+                        "power_supply" to "yes",
+                        "shower" to "no",
+                    ),
+            )
+        val fake = FakeEdits(OsmEditFetchResult.Loaded(snapshot), OsmEditAnswer.Sent(4, emptyMap()))
+        val outbox = MemoryEditOutbox()
+        val controller = OsmEditController(fake, CoroutineScope(Dispatchers.Unconfined), outbox, io = Dispatchers.Unconfined)
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmEditRoute(
+                    osmEdits = controller,
+                    target = campTarget,
+                    onClose = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInUi(),
+                )
+            }
+        }
+
+        compose.onNodeWithText("Services").performScrollTo().assertExists()
+        compose.onNodeWithText("On OpenStreetMap: 15 EUR").performScrollTo().assertExists()
+        compose.onNodeWithTag(yesNoChipTag("Power hookup", true)).performScrollTo().assertIsSelected()
+        compose.onNodeWithTag(yesNoChipTag("Showers", false)).performScrollTo().assertIsSelected()
+        compose.onNodeWithTag(yesNoChipTag("Fee", true)).performScrollTo().assertIsNotSelected()
+        compose.onNodeWithTag(yesNoChipTag("Fee", false)).performScrollTo().assertIsNotSelected()
+
+        // Clear Showers, set Fee=No and Water=Yes.
+        compose.onNodeWithTag(yesNoChipTag("Showers", false)).performScrollTo().performClick()
+        compose.onNodeWithTag(yesNoChipTag("Fee", false)).performScrollTo().performClick()
+        compose.onNodeWithTag(yesNoChipTag("Water to fill a tank", true)).performScrollTo().performClick()
+
+        compose.onNodeWithText("Review").assertIsEnabled().performClick()
+        compose.onNodeWithText("Fee").assertExists()
+        compose.onNodeWithText("Before: 15 EUR").assertExists()
+        compose.onNodeWithText("After: No").assertExists()
+        compose.onNodeWithText("Water to fill a tank").assertExists()
+        compose.onNodeWithText("Before: Not set").assertExists()
+        compose.onNodeWithText("Showers").assertExists()
+        compose.onNodeWithText("After: Removed").assertExists()
+
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        compose.onNodeWithText("Thank you, your edit is on OpenStreetMap").assertExists()
+
+        val submitted = fake.submitted.single()
+        assertEquals(mapOf("fee" to "no", "water_point" to "yes"), submitted.patch.setTags)
+        assertEquals(setOf("shower"), submitted.patch.removeTags)
+        val localEdit = controller.localEdits.value[campTarget.osm]
+        assertNotNull(localEdit)
+        assertEquals(mapOf("fee" to "no", "water_point" to "yes"), localEdit!!.patch.setTags)
+    }
+
+    @Test
+    fun nonSitePlaceHidesServices() {
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmEditPage(
+                    target = bakery,
+                    form = OsmPlaceFormState(),
+                    onFormChange = {},
+                    baseTags = mapOf("shop" to "bakery", "name" to "Conditorei Schober"),
+                    fetching = false,
+                    fetchError = null,
+                    reviewing = false,
+                    onReview = {},
+                    onBackToForm = {},
+                    comment = "",
+                    onCommentChange = {},
+                    send = null,
+                    onSend = {},
+                    onAcceptRemote = {},
+                    onClose = {},
+                    osmUser = mapper,
+                )
+            }
+        }
+        assertTrue(compose.onAllNodesWithText("Services").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun localCampsiteEditOverlayUpdatesPlacePageServicesAtOnce() {
+        val campTarget =
+            OsmEditTarget(
+                OsmId(OsmType.Node, 808),
+                "Karura Camp",
+                GeoPoint(-1.251, 36.832),
+                OsmSiteKind.CampSite,
+            )
+        val localEdit =
+            LocalOsmEdit(
+                osm = campTarget.osm,
+                patch =
+                    OsmEditPatch(
+                        setTags = mapOf("fee" to "no", "water_point" to "yes"),
+                        removeTags = setOf("shower"),
+                    ),
+                editedAt = 1_700_000_000_000L,
+                sent = true,
+            )
+        val page =
+            PlacePageState(
+                place = PlaceRef(campTarget.osm.url, "Karura Camp", campTarget.point, campTarget.osm, PlaceSource.Map),
+                loading = emptySet(),
+                localOsmEdit = localEdit,
+            )
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate(2026, 12, 26), LocalTime(10, 0)),
+                nowMillis = 1_700_000_000_000L,
+                timeZone = TimeZone.of("Africa/Nairobi"),
+                language = "en",
+                distance = "250 m",
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = {},
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                onReportProblem = {},
+                onEditPlace = {},
+            )
+        compose.setContent { PubkyMapsTheme { PlacePanel(page, context, actions) } }
+        compose.onNodeWithText("Fresh water").performScrollTo().assertExists()
+        compose.onNodeWithText("Free").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun offlineParkingEditQueuesWithParkingSiteKindAndNoShowers() {
+        val parkingTarget =
+            OsmEditTarget(
+                OsmId(OsmType.Way, 909),
+                "Uhuru Car Park",
+                GeoPoint(-1.289, 36.817),
+                OsmSiteKind.Parking,
+            )
+        val fake = FakeEdits(OsmEditFetchResult.Unreachable, OsmEditAnswer.Unreachable)
+        val outbox = MemoryEditOutbox()
+        val controller = OsmEditController(fake, CoroutineScope(Dispatchers.Unconfined), outbox, io = Dispatchers.Unconfined)
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmEditRoute(
+                    osmEdits = controller,
+                    target = parkingTarget,
+                    onClose = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInUi(),
+                )
+            }
+        }
+
+        compose.onNodeWithText("Services").performScrollTo().assertExists()
+        compose.onNodeWithTag(yesNoChipTag("Motorhomes allowed", true)).performScrollTo().performClick()
+        assertTrue(compose.onAllNodesWithText("Showers").fetchSemanticsNodes().isEmpty())
+
+        compose.onNodeWithText("Review").assertIsEnabled().performClick()
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        compose.onNodeWithText("Your edit waits on this phone").assertExists()
+
+        val waiting = outbox.edits.single()
+        assertEquals(OsmSiteKind.Parking, waiting.target?.siteKind)
+    }
+
+    @Test
+    fun reopenHeldParkingEditOfflineRestoresServicesWhenTargetOmitsSiteKind() {
+        val parkingTarget =
+            OsmEditTarget(
+                OsmId(OsmType.Way, 909),
+                "Uhuru Car Park",
+                GeoPoint(-1.289, 36.817),
+                OsmSiteKind.Parking,
+            )
+        val heldWaiting =
+            WaitingOsmEdit(
+                id = "held-park",
+                target = parkingTarget,
+                patch = OsmEditPatch(setTags = mapOf("motorhome" to "yes"), hasBaseline = false),
+                comment = "Update services for Uhuru Car Park",
+                surveyed = false,
+                writtenAt = 1_700_000_000_000L,
+                status = WaitingOsmEditStatus.NeedsSignIn,
+                errorReason = "Sign in ended",
+            )
+        val outbox = MemoryEditOutbox().apply { put(heldWaiting) }
+        val fake = FakeEdits(OsmEditFetchResult.Unreachable, OsmEditAnswer.Unreachable)
+        val controller = OsmEditController(fake, CoroutineScope(Dispatchers.Unconfined), outbox, io = Dispatchers.Unconfined)
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmEditRoute(
+                    osmEdits = controller,
+                    // Target omits siteKind as when reopened after restart/deep-link; route falls back to saved target.
+                    target = parkingTarget.copy(siteKind = null),
+                    onClose = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInUi(),
+                    waitingEditId = heldWaiting.id,
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Services").performScrollTo().assertExists()
+        compose.onNodeWithTag(yesNoChipTag("Motorhomes allowed", true)).performScrollTo().assertIsSelected()
+        assertTrue(compose.onAllNodesWithText("Showers").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun reopenOnlineWaitingEditPrunesRetaggedHiddenServicesAndRestoresAcrossRecreation() {
+        val campTarget =
+            OsmEditTarget(
+                OsmId(OsmType.Node, 910),
+                "Riverside Spot",
+                GeoPoint(-1.29, 36.82),
+                OsmSiteKind.CampSite,
+            )
+        // Live OSM was retagged from camp_site to caravan_site (which hides Motorhomes allowed) with existing motorhome=no.
+        val fake =
+            FakeEdits(
+                OsmEditFetchResult.Loaded(
+                    OsmElementSnapshot(
+                        osm = campTarget.osm,
+                        version = 7,
+                        latText = "-1.29",
+                        lonText = "36.82",
+                        tags =
+                            mapOf(
+                                "tourism" to "caravan_site",
+                                "name" to "Riverside Spot",
+                                "motorhome" to "no",
+                            ),
+                    ),
+                ),
+                OsmEditAnswer.Sent(8, emptyMap()),
+            )
+        val outbox = MemoryEditOutbox()
+        val waiting =
+            WaitingOsmEdit(
+                id = "wait-retag",
+                target = campTarget,
+                patch =
+                    OsmEditPatch(
+                        setTags = mapOf("motorhome" to "yes", "shower" to "yes"),
+                        hasBaseline = false,
+                    ),
+                comment = "Update services",
+                surveyed = true,
+                writtenAt = 1_700_000_000_000L,
+                status = WaitingOsmEditStatus.Refused,
+                errorReason = "Check service tags",
+            )
+        outbox.put(waiting)
+        val controller = OsmEditController(fake, CoroutineScope(Dispatchers.Unconfined), outbox, io = Dispatchers.Unconfined)
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            PubkyMapsTheme {
+                OsmEditRoute(
+                    osmEdits = controller,
+                    target = campTarget,
+                    onClose = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInUi(),
+                    waitingEditId = waiting.id,
+                )
+            }
+        }
+
+        // Returning to the form after reloading live caravan_site tags prunes hidden Motorhomes back to live OSM.
+        compose.onNodeWithContentDescription("Back").performClick()
+
+        // Showers from the waiting patch remains visible and selected; Motorhomes is hidden on caravan_site.
+        compose.onNodeWithTag(yesNoChipTag("Showers", true)).performScrollTo().assertIsSelected()
+        assertTrue(compose.onAllNodesWithText("Motorhomes allowed").fetchSemanticsNodes().isEmpty())
+
+        // Edit Fee=No and simulate Android recreation.
+        compose.onNodeWithTag(yesNoChipTag("Fee", false)).performScrollTo().performClick()
+        restoration.emulateSavedInstanceStateRestore()
+
+        compose.onNodeWithTag(yesNoChipTag("Showers", true)).performScrollTo().assertIsSelected()
+        compose.onNodeWithTag(yesNoChipTag("Fee", false)).performScrollTo().assertIsSelected()
+
+        compose.onNodeWithText("Review").assertIsEnabled().performClick()
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        val submitted = fake.submitted.single()
+        assertEquals(mapOf("shower" to "yes", "fee" to "no"), submitted.patch.setTags)
+        assertFalse("motorhome" in submitted.patch.setTags)
+    }
+
+    @Test
+    fun relatedServiceTagsShowNoteLeaveReviewDisabledAndStayUntouchedWhenAnsweringMainKey() {
+        val campTarget =
+            OsmEditTarget(
+                OsmId(OsmType.Node, 911),
+                "Karura Camp",
+                GeoPoint(-1.251, 36.832),
+                OsmSiteKind.CampSite,
+            )
+        val snapshot =
+            OsmElementSnapshot(
+                osm = campTarget.osm,
+                version = 3,
+                latText = "-1.251",
+                lonText = "36.832",
+                tags =
+                    mapOf(
+                        "tourism" to "camp_site",
+                        "name" to "Karura Camp",
+                        "laundry" to "yes",
+                        "charge" to "15 EUR",
+                        "sanitary_dump_station:grey_water" to "yes",
+                    ),
+            )
+        val fake = FakeEdits(OsmEditFetchResult.Loaded(snapshot), OsmEditAnswer.Sent(4, emptyMap()))
+        val outbox = MemoryEditOutbox()
+        val controller = OsmEditController(fake, CoroutineScope(Dispatchers.Unconfined), outbox, io = Dispatchers.Unconfined)
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmEditRoute(
+                    osmEdits = controller,
+                    target = campTarget,
+                    onClose = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInUi(),
+                )
+            }
+        }
+
+        compose.onNodeWithText("On OpenStreetMap: laundry=yes").performScrollTo().assertExists()
+        compose.onNodeWithText("On OpenStreetMap: charge=15 EUR").performScrollTo().assertExists()
+        compose.onNodeWithText("On OpenStreetMap: sanitary_dump_station:grey_water=yes").performScrollTo().assertExists()
+        compose.onNodeWithTag(yesNoChipTag("Washing machine", true)).performScrollTo().assertIsNotSelected()
+        compose.onNodeWithTag(yesNoChipTag("Washing machine", false)).performScrollTo().assertIsNotSelected()
+        compose.onNodeWithText("Review").assertIsNotEnabled()
+
+        compose.onNodeWithTag(yesNoChipTag("Washing machine", false)).performScrollTo().performClick()
+        compose.onNodeWithText("Review").assertIsEnabled().performClick()
+        compose.onNodeWithText("Washing machine").assertExists()
+        compose.onNodeWithText("Before: Not set").assertExists()
+        compose.onNodeWithText("After: No").assertExists()
+
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        compose.onNodeWithText("Thank you, your edit is on OpenStreetMap").assertExists()
+
+        val submitted = fake.submitted.single()
+        assertEquals(mapOf("washing_machine" to "no"), submitted.patch.setTags)
+        assertTrue(submitted.patch.removeTags.isEmpty())
+        val updated = submitted.patch.applyTo(snapshot.tags)
+        assertEquals("yes", updated["laundry"])
+        assertEquals("no", updated["washing_machine"])
     }
 }
 

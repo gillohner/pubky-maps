@@ -402,6 +402,21 @@ class SearchRankingTest {
     }
 
     @Test
+    fun aSemicolonTagListIsALandmarkOrMinorByAnyValueAndLandmarkWins() {
+        assertEquals(Prominence.Landmark, prominenceOf("tourism", "attraction;museum"))
+        assertEquals(Prominence.Landmark, prominenceOf("tourism", "museum; information"))
+        assertEquals(Prominence.Landmark, prominenceOf("tourism", "Information;Museum"))
+        assertEquals(Prominence.Minor, prominenceOf("highway", "bus_stop;crossing"))
+        assertEquals(Prominence.Minor, prominenceOf("highway", "traffic_signals;bus_stop"))
+        assertEquals(Prominence.Ordinary, prominenceOf("amenity", "cafe;restaurant"))
+        assertEquals(Prominence.Ordinary, prominenceOf("highway", " ; "))
+        assertEquals(Prominence.Ordinary, prominenceOf("tourism", "museums"))
+        assertEquals(Prominence.Minor, prominenceOf("information", null))
+        assertEquals(Prominence.Ordinary, prominenceOf(null, "museum"))
+        assertEquals(Prominence.Landmark, prominenceOf(" Tourism", "Museum"))
+    }
+
+    @Test
     fun aFarExactMatchBeatsANearPartialOne() {
         val rows = rank("lugano", "lugano")
         assertEquals("Lugano", rows.first().place.title)
@@ -575,6 +590,18 @@ class SearchRankingTest {
 
     @Test
     fun frenchAireKeepsExactVillageNamedAireBesideOvernightPlaces() {
+        // Photon's type or any value of a `place` list makes the village a settlement.
+        for ((osmValue, type) in listOf("village" to "locality", "hamlet;village" to "other")) {
+            assertAireKeepsVillage("place", osmValue, type)
+        }
+        assertAireKeepsVillage("Place", "Village", "other")
+    }
+
+    private fun assertAireKeepsVillage(
+        osmKey: String,
+        osmValue: String,
+        type: String,
+    ) {
         val annecy =
             SearchArea(
                 GeoPoint(45.899, 6.129),
@@ -588,9 +615,9 @@ class SearchRankingTest {
                 osm = OsmId(OsmType.Relation, 9_001),
                 name = "Aire",
                 point = GeoPoint(43.700, -0.263),
-                osmKey = "place",
-                osmValue = "village",
-                type = "locality",
+                osmKey = osmKey,
+                osmValue = osmValue,
+                type = type,
                 street = null,
                 houseNumber = null,
                 postcode = "40800",
@@ -629,7 +656,11 @@ class SearchRankingTest {
                         ),
                     ),
             )
-        assertEquals(setOf("Aire du Lac", "Camping Plage", "Aire"), ranked.results.map { it.place.title }.toSet())
+        assertEquals(
+            setOf("Aire du Lac", "Camping Plage", "Aire"),
+            ranked.results.map { it.place.title }.toSet(),
+            "$osmKey=$osmValue, type $type",
+        )
         assertTrue(ranked.results.none { it.place.osm == OsmId(OsmType.Node, 9_002) })
     }
 
@@ -1151,6 +1182,32 @@ class SearchRankingTest {
     }
 
     @Test
+    fun aStopTaggedWithASemicolonListIsOneStopWithItsSameNamePlatformsAndStops() {
+        // OSM maps a stop that is also a crossing as `highway=bus_stop;crossing`; it is still the stop.
+        val listStop = OsmId(OsmType.Node, 8101)
+        val plainStop = OsmId(OsmType.Node, 8102)
+        val platform = OsmId(OsmType.Node, 8103)
+        val farStop = OsmId(OsmType.Node, 8104)
+        val tokyo =
+            listOf(
+                photonPlace(listStop.id, "渋谷駅前", 35.65900, 139.70060, rank = 0, key = "highway", value = "bus_stop;crossing"),
+                photonPlace(plainStop.id, "渋谷駅前", 35.65910, 139.70070, rank = 1, key = "highway", value = "bus_stop"),
+                photonPlace(platform.id, "渋谷駅前", 35.65905, 139.70050, rank = 2, key = "public_transport", value = "platform"),
+                // 400 m away: another stop of that name and tag, kept by distance alone.
+                photonPlace(farStop.id, "渋谷駅前", 35.66260, 139.70060, rank = 3, key = "highway", value = "bus_stop;crossing"),
+            )
+        val rows =
+            SearchRanking.rank(
+                "渋谷駅前",
+                SearchArea(GeoPoint(35.6590, 139.7006), 16.0, halfDiagonalMeters = 800.0),
+                tokyo,
+                emptyList(),
+            )
+        assertEquals(listOf(listStop, farStop), rows.map { it.place.osm })
+        assertTrue(rows.all { it.prominence == Prominence.Minor })
+    }
+
+    @Test
     fun overnightVehicleLengthAndPinakesTagRulesAndMergedPhotonAddressWorkEndToEnd() {
         val bern =
             SearchArea(
@@ -1498,6 +1555,8 @@ class SearchRankingTest {
 
         val lpgMixOsm = OsmId(OsmType.Node, 9805)
         val nonLpgMixOsm = OsmId(OsmType.Node, 9806)
+        val mixedLpgOsm = OsmId(OsmType.Node, 9807)
+        val blankLpgOsm = OsmId(OsmType.Node, 9808)
         val lpgCategory = assertNotNull(searchCategoryOf("LPG"))
         val lpgRanked =
             SearchRanking.rankWithMeta(
@@ -1506,6 +1565,9 @@ class SearchRankingTest {
                 photon =
                     listOf(
                         photonPlace(9806, "Tokyo Autowaschanlage", 52.521, 13.406, 0, key = "amenity", value = "fuel;car_wash"),
+                        // A `no` in the list wins over its `yes`; a value of only `;` stays out as before.
+                        photonPlace(9807, "Nairobi Gas & Go", 52.523, 13.408, 1, key = "amenity", value = "fuel"),
+                        photonPlace(9808, "Dubai Fuel Corner", 52.524, 13.409, 2, key = "amenity", value = "fuel"),
                     ),
                 pinakes =
                     listOf(
@@ -1525,6 +1587,8 @@ class SearchRankingTest {
                     mapOf(
                         lpgMixOsm to mapOf("amenity" to "fuel;car_wash", "fuel:lpg" to "yes;only"),
                         nonLpgMixOsm to mapOf("amenity" to "fuel;car_wash"),
+                        mixedLpgOsm to mapOf("amenity" to "fuel", "fuel:lpg" to "yes;no"),
+                        blankLpgOsm to mapOf("amenity" to "fuel", "fuel:lpg" to " ; "),
                     ),
             )
         assertEquals(listOf("ENEOS LPG & Wash"), lpgRanked.results.map { it.place.title })

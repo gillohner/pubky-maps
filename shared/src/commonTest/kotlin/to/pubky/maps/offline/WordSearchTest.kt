@@ -235,6 +235,28 @@ class WordSearchTest {
     }
 
     @Test
+    fun aTownBesideTwoTownsTypedInFullIsHiddenOnlyWhenTheyAllLieBesideIt() {
+        val city = OfflinePlace("Bern", OsmId(OsmType.Node, 1), "place", "city", "City", bern)
+        val muriBeiBern = GeoPoint(46.9290, 7.4871)
+        val town = OfflinePlace("Muri bei Bern", OsmId(OsmType.Node, 2), "place", "town", "Town", muriBeiBern)
+        val shops = chain + shop(7_000L, "Coop", muriBeiBern, "Muri bei Bern")
+
+        fun muriAt(point: GeoPoint) = OfflinePlace("Muri", OsmId(OsmType.Node, 3), "place", "town", "Town", point)
+
+        fun looksAroundMuriBeiBern(muri: OfflinePlace): Boolean {
+            val index = Places(shops + city + town + muri)
+            WordSearch(index).search("coop bern muri", zurich)
+            return "coop" to muriBeiBern in index.fromAt
+        }
+        // A town named Muri 2 km away, nearer the map and so the town looked around, and Bern 3 km
+        // away, both typed in full, hold both typed words of its name (bern, muri): it is not looked around.
+        assertFalse(looksAroundMuriBeiBern(muriAt(GeoPoint(46.9150, 7.5000))))
+        // With Muri 11 km away and farther from the map, Bern is the town looked around, and Bern alone
+        // beside it does not name "muri": Muri bei Bern is looked around.
+        assertTrue(looksAroundMuriBeiBern(muriAt(GeoPoint(46.8500, 7.4000))))
+    }
+
+    @Test
     fun aTownBesideTheCityNamedInFullIsStillLookedAroundByAWholePartOfItsName() {
         val bielBienne = GeoPoint(47.1368, 7.2468)
         val biel = GeoPoint(47.1700, 7.2900)

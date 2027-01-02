@@ -1,16 +1,21 @@
 package to.pubky.maps.android
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -39,6 +44,9 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.place.Departure
+import to.pubky.maps.place.DepartureRowNotice
+import to.pubky.maps.place.DepartureRunFailure
+import to.pubky.maps.place.DepartureTapKey
 import to.pubky.maps.place.DeparturesState
 import to.pubky.maps.place.NotUpdated
 import to.pubky.maps.place.PlaceCardInfo
@@ -517,5 +525,392 @@ class DeparturesSectionTest {
         compose.waitForIdle()
         val iconBounds1x = compose.onAllNodesWithTag("departures-badge-icon", useUnmergedTree = true)[1].getUnclippedBoundsInRoot()
         assertEquals(14f, (iconBounds1x.right - iconBounds1x.left).value, 0.5f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun berlinDeparturesAt200PercentStackLongLineBadgeAndKeepStationNamesWhole() {
+        val berlinPoint = GeoPoint(52.5255, 13.3695)
+        val berlinPage =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        "https://www.openstreetmap.org/node/240010",
+                        "Berlin Hauptbahnhof",
+                        berlinPoint,
+                        null,
+                        PlaceSource.Map,
+                        category = "Station",
+                    ),
+                loading = emptySet(),
+            )
+        val berlinBoard =
+            StopBoard(
+                stop = "Berlin Hbf",
+                departures =
+                    listOf(
+                        Departure("M10", "U Turmstr.", now + 60, delay = 2, platform = "Pos. 4", live = true, mode = TransitLegMode.Tram),
+                        Departure(
+                            "U5",
+                            "U Tierpark (Berlin)",
+                            now + 180,
+                            delay = 0,
+                            platform = "2 (U5)",
+                            live = true,
+                            mode = TransitLegMode.Subway,
+                        ),
+                        Departure(
+                            "RE9 (4842)",
+                            "Angermünde, Bahnhof",
+                            now + 240,
+                            platform = "7",
+                            live = true,
+                            mode = TransitLegMode.RegionalRail,
+                        ),
+                        Departure("M8", "Moabit, Lüneburger Str.", now + 300, live = false, mode = TransitLegMode.Tram),
+                        Departure(
+                            "S5",
+                            "S Westkreuz (Berlin)",
+                            now + 420,
+                            delay = 0,
+                            platform = "16",
+                            live = true,
+                            mode = TransitLegMode.RegionalRail,
+                        ),
+                    ),
+                timeZoneId = "Europe/Berlin",
+                credit = ServerDefaults.transitous,
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                onSelectDeparture = { _, _ -> },
+                departures = DeparturesState(TransitStop("Berlin Hauptbahnhof", berlinPoint), berlinBoard, loading = false),
+            )
+        var fontScale by mutableStateOf(2f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = fontScale)) {
+                PubkyMapsTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        PlaceSections(berlinPage, context, actions)
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        // RE9 (4842) no longer wraps onto two lines inside its pill and Angermünde stays whole.
+        for (line in listOf("M10", "U5", "RE9 (4842)", "M8", "S5")) {
+            val layout = layoutOfUnmerged(line)
+            assertEquals("$line badge must stay on 1 line at 200 % font", 1, layout.lineCount)
+            assertFalse("$line badge must not ellipsize", layout.isLineEllipsized(0))
+        }
+        for (destination in listOf(
+            "U Turmstr.",
+            "U Tierpark (Berlin)",
+            "Angermünde, Bahnhof",
+            "Moabit, Lüneburger Str.",
+            "S Westkreuz (Berlin)",
+        )) {
+            assertNoMidWordBreak(layoutOfUnmerged(destination), destination)
+        }
+        val rowNode =
+            compose.onNodeWithContentDescription(
+                "Train RE9 (4842) to Angermünde, Bahnhof at 13:04, live, platform 7, in 4 min, show route",
+            )
+        rowNode.assertExists()
+        rowNode.assertHeightIsAtLeast(48.dp)
+        val badgeBounds = compose.onNodeWithText("RE9 (4842)", useUnmergedTree = true).getBoundsInRoot()
+        val destBounds = compose.onNodeWithText("Angermünde, Bahnhof", useUnmergedTree = true).getBoundsInRoot()
+        val minBounds = compose.onNodeWithText("4 min", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue(
+            "Stacked destination (${destBounds.top}) must sit below badge (${badgeBounds.bottom})",
+            destBounds.top >= badgeBounds.bottom,
+        )
+        assertTrue(
+            "Minutes (${minBounds.left}) must sit beside badge (${badgeBounds.right})",
+            minBounds.left >= badgeBounds.right,
+        )
+        assertEquals("4 min stays on one line", 1, layoutOfUnmerged("4 min").lineCount)
+
+        // At 100 % font on 412 dp, the compact 3-column layout stays inline.
+        fontScale = 1f
+        compose.waitForIdle()
+        val badge1x = compose.onNodeWithText("RE9 (4842)", useUnmergedTree = true).getBoundsInRoot()
+        val dest1x = compose.onNodeWithText("Angermünde, Bahnhof", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue(
+            "100 % font keeps destination (${dest1x.left}) beside badge (${badge1x.right})",
+            dest1x.left >= badge1x.right,
+        )
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun narrowAndSplitWidthsKeepStationNamesAndMinutesWholeAcrossCities() {
+        val mixedBoard =
+            StopBoard(
+                stop = "Global Transit",
+                departures =
+                    listOf(
+                        Departure("S2", "Ziegelbrücke", now + 60, platform = "32", mode = TransitLegMode.Rail),
+                        Departure("IR 36", "Zürich Flughafen", now + 420, platform = "33", mode = TransitLegMode.Rail),
+                        Departure(
+                            "42nd St",
+                            "E 42nd St & 3rd Ave",
+                            now + 540,
+                            delay = 2,
+                            live = true,
+                            mode = TransitLegMode.Bus,
+                        ),
+                        Departure("JC12", "東京 新宿西口 (Shinjuku)", now + 720, platform = "4", mode = TransitLegMode.Rail),
+                    ),
+                timeZoneId = "Europe/Zurich",
+                credit = ServerDefaults.transitous,
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                onSelectDeparture = { _, _ -> },
+                departures = DeparturesState(stop, mixedBoard, loading = false),
+            )
+        var widthDp by mutableIntStateOf(412)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(widthDp.dp)) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            PlaceSections(page, context, actions)
+                        }
+                    }
+                }
+            }
+        }
+        for (w in listOf(280, 320, 360, 412)) {
+            compose.runOnUiThread { widthDp = w }
+            compose.waitForIdle()
+            for (destination in listOf("Ziegelbrücke", "Zürich Flughafen", "E 42nd St & 3rd Ave", "東京 新宿西口 (Shinjuku)")) {
+                assertNoMidWordBreak(layoutOfUnmerged(destination), "$destination at ${w}dp")
+            }
+            for (minutes in listOf("1 min", "7 min", "11 min", "12 min")) {
+                val layout = layoutOfUnmerged(minutes)
+                assertEquals("$minutes must stay on 1 line at ${w}dp", 1, layout.lineCount)
+            }
+        }
+        // At 280 dp split screen, Ziegelbrücke sits cleanly below S2 rather than breaking mid-word.
+        compose.runOnUiThread { widthDp = 280 }
+        compose.waitForIdle()
+        val s2Bounds = compose.onNodeWithText("S2", useUnmergedTree = true).getBoundsInRoot()
+        val ziegelBounds = compose.onNodeWithText("Ziegelbrücke", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue(
+            "Split-screen destination (${ziegelBounds.top}) stacks below S2 (${s2Bounds.bottom})",
+            ziegelBounds.top >= s2Bounds.bottom,
+        )
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tappingARowKeepsBoardLayoutStable() {
+        val depEpoch = now + 3600L
+        val shortDestBoard =
+            StopBoard(
+                stop = "Bern",
+                departures = listOf(Departure("S2", "Bern", depEpoch, mode = TransitLegMode.Rail)),
+            )
+        var notice by mutableStateOf<DepartureRowNotice?>(null)
+        var widthDp by mutableIntStateOf(300)
+        compose.setContent {
+            val density = LocalDensity.current
+            val testContext = context.copy(nowMillis = (depEpoch - 600L) * 1000)
+            val actions =
+                PlacePageActions(
+                    onClose = {},
+                    onShare = null,
+                    openIn = emptyList(),
+                    onOpenIn = {},
+                    onOpenLink = {},
+                    onLoadMorePosts = {},
+                    onSelectDeparture = { _, _ -> },
+                    departures = DeparturesState(stop, shortDestBoard, loading = false),
+                    departureRowNotice = notice,
+                )
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(widthDp.dp)) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            PlaceSections(page, testContext, actions)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tapping a row (loading, then failed) keeps the board's inline layout at a width where
+        // the destination and worst-case minutes fit, even though "Loading route…" / "timetable"
+        // is wider than the destination.
+        var sawInlineWithNotice = false
+        for (w in 260..360 step 10) {
+            compose.runOnUiThread {
+                widthDp = w
+                notice = null
+            }
+            compose.waitForIdle()
+            val baseInline = isRowInline("S2", "Bern")
+            if (baseInline) sawInlineWithNotice = true
+            for (nextNotice in listOf(
+                DepartureRowNotice(stop, DepartureTapKey.of(shortDestBoard.departures.first()), loading = true),
+                DepartureRowNotice(
+                    stop,
+                    DepartureTapKey.of(shortDestBoard.departures.first()),
+                    loading = false,
+                    failure = DepartureRunFailure.Unreachable,
+                ),
+            )) {
+                compose.runOnUiThread { notice = nextNotice }
+                compose.waitForIdle()
+                assertEquals("Row layout jumped at ${w}dp on notice $nextNotice", baseInline, isRowInline("S2", "Bern"))
+            }
+        }
+        assertTrue("Expected inline layout to fit at least at the wider test widths", sawInlineWithNotice)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun minutesPassingKeepBoardLayoutStable() {
+        val depEpoch = now + 3600L
+        val board =
+            StopBoard(
+                stop = "Zürich HB",
+                departures = listOf(Departure("S2", "Zürich", depEpoch, mode = TransitLegMode.Rail)),
+            )
+        var clockNowSeconds by mutableStateOf(depEpoch - 3600L)
+        var clockWidthDp by mutableIntStateOf(300)
+        compose.setContent {
+            val density = LocalDensity.current
+            val testContext = context.copy(nowMillis = clockNowSeconds * 1000)
+            val actions =
+                PlacePageActions(
+                    onClose = {},
+                    onShare = null,
+                    openIn = emptyList(),
+                    onOpenIn = {},
+                    onOpenLink = {},
+                    onLoadMorePosts = {},
+                    onSelectDeparture = { _, _ -> },
+                    departures = DeparturesState(stop, board, loading = false),
+                )
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(clockWidthDp.dp)) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            PlaceSections(page, testContext, actions)
+                        }
+                    }
+                }
+            }
+        }
+        var sawStacked = false
+        var sawInline = false
+        for (w in 240..412 step 8) {
+            compose.runOnUiThread {
+                clockWidthDp = w
+                clockNowSeconds = depEpoch - 3600L // 60 min (no minutes label)
+            }
+            compose.waitForIdle()
+            val at60 = isRowInline("S2", "Zürich")
+            if (at60) sawInline = true else sawStacked = true
+            for (secondsAhead in listOf(3540L, 600L, 540L, 60L, 0L)) {
+                compose.runOnUiThread { clockNowSeconds = depEpoch - secondsAhead }
+                compose.waitForIdle()
+                assertEquals(
+                    "Row layout jumped at ${w}dp when moving to ${secondsAhead / 60} min",
+                    at60,
+                    isRowInline("S2", "Zürich"),
+                )
+            }
+        }
+        assertTrue("Expected both stacked and inline widths to be tested", sawStacked && sawInline)
+    }
+
+    private fun isRowInline(
+        line: String,
+        dest: String,
+    ): Boolean {
+        val badgeBounds = compose.onNodeWithText(line, useUnmergedTree = true).getBoundsInRoot()
+        val destBounds = compose.onNodeWithText(dest, useUnmergedTree = true).getBoundsInRoot()
+        return destBounds.left >= badgeBounds.right
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun splitScreenLargeFontDestinationAllowsThreeLinesBeforeEllipsis() {
+        val longDest = "E 42nd St & 3rd Ave (Midtown East)"
+        val longBoard =
+            StopBoard(
+                stop = "Global Transit",
+                departures = listOf(Departure("42nd St", longDest, now + 180, mode = TransitLegMode.Bus)),
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                departures = DeparturesState(stop, longBoard, loading = false),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.width(280.dp)) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            PlaceSections(page, context, actions)
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val layout = layoutOfUnmerged(longDest)
+        assertTrue("Expected 3 lines on 280 dp split screen at 200 % font, got ${layout.lineCount}", layout.lineCount >= 3)
+        assertFalse("Destination must not ellipsize within 3 lines", layout.isLineEllipsized(layout.lineCount - 1))
+    }
+
+    private fun layoutOfUnmerged(text: String): TextLayoutResult {
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        assertTrue("Expected layout result for '$text'", layouts.isNotEmpty())
+        return layouts.first()
+    }
+
+    private fun assertNoMidWordBreak(
+        layout: TextLayoutResult,
+        label: String,
+    ) {
+        val text = layout.layoutInput.text.text
+        for (line in 0 until layout.lineCount - 1) {
+            val end = layout.getLineEnd(line)
+            if (end <= 0 || end >= text.length) continue
+            val before = text[end - 1]
+            val after = text[end]
+            assertFalse(
+                "$label broke mid-word across line $line: '${text.substring(0, end)}' / '${text.substring(end)}'",
+                !before.isWhitespace() && !after.isWhitespace(),
+            )
+        }
     }
 }

@@ -7,6 +7,7 @@ import to.pubky.maps.osm.LocalCreatedOsmPlace
 import to.pubky.maps.osm.LocalOsmEdit
 import to.pubky.maps.osm.OsmEditPatch
 import to.pubky.maps.osm.OsmEditTarget
+import to.pubky.maps.osm.OsmSiteKind
 import to.pubky.maps.place.KeptDetails
 import to.pubky.maps.place.PlaceCardInfo
 import to.pubky.maps.place.PlacePageState
@@ -241,5 +242,56 @@ class PlaceTargetsTest {
         assertNull(
             PlacePageState(linkPlace, localCreatedOsmPlace = sentCreated, localOsmEdit = clearedNameEdit).osmEditTarget?.name,
         )
+    }
+
+    @Test
+    fun osmEditTargetCarriesOvernightSiteKindAcrossSources() {
+        val karuraCamp = PlaceRef(node.url, "Karura Camp", schober, node, PlaceSource.Map, category = "Campsite")
+        assertEquals(
+            OsmEditTarget(node, "Karura Camp", schober, OsmSiteKind.CampSite),
+            PlacePageState(karuraCamp).osmEditTarget,
+        )
+
+        val caravanCard = card("Aire de Lyon", category = "tourism/caravan_site", facts = mapOf("tourism" to "caravan_site;camp_site"))
+        assertEquals(
+            OsmEditTarget(node, "Aire de Lyon", schober, OsmSiteKind.CaravanSite),
+            PlacePageState(PlaceRef(node.url, "Aire de Lyon", schober, node, PlaceSource.Pinakes), card = caravanCard).osmEditTarget,
+        )
+
+        val pinPoint = GeoPoint(-1.2921, 36.8219)
+        val createdParking =
+            LocalCreatedOsmPlace(
+                id = "create-park",
+                point = pinPoint,
+                osm = OsmId(OsmType.Node, 987656),
+                tags = mapOf("amenity" to "parking", "motorhome" to "yes"),
+                sent = true,
+                createdAt = 4_000L,
+            )
+        val geoParking = PlaceRef("geo:-1.2921,36.8219", null, pinPoint, null, PlaceSource.Coordinates)
+        assertEquals(
+            OsmEditTarget(OsmId(OsmType.Node, 987656), null, pinPoint, OsmSiteKind.Parking),
+            PlacePageState(geoParking, localCreatedOsmPlace = createdParking).osmEditTarget,
+        )
+
+        val pinakesParking = PlaceRef(node.url, "Depot Park", schober, node, PlaceSource.Pinakes, category = "Parking facility")
+        assertEquals(OsmSiteKind.Parking, PlacePageState(pinakesParking).osmEditTarget?.siteKind)
+
+        // Authoritative non-site OSM facts or card categories override a stale Pinakes place.category.
+        val retaggedCafeCard = card("Old Camp Café", category = "amenity/cafe")
+        assertNull(PlacePageState(karuraCamp, card = retaggedCafeCard).osmEditTarget?.siteKind)
+        val retaggedCafeFacts = card("Old Camp Café", facts = mapOf("amenity" to "cafe"))
+        assertNull(PlacePageState(karuraCamp, card = retaggedCafeFacts).osmEditTarget?.siteKind)
+
+        val cafe = PlaceRef(node.url, "Café Lima", schober, node, PlaceSource.Map, category = "Café")
+        assertNull(PlacePageState(cafe).osmEditTarget?.siteKind)
+
+        // Semicolon-separated category on a bookmark opened offline (no card or osmFacts yet).
+        val offlineCaravanBookmark =
+            PlaceRef(node.url, "Aire Mixed", schober, node, PlaceSource.Pinakes, category = "tourism/caravan_site;camp_site")
+        assertEquals(OsmSiteKind.CaravanSite, PlacePageState(offlineCaravanBookmark).osmEditTarget?.siteKind)
+        val offlineParkingBookmark =
+            PlaceRef(node.url, "Park & Dump", schober, node, PlaceSource.Pinakes, category = "amenity/parking;toilets")
+        assertEquals(OsmSiteKind.Parking, PlacePageState(offlineParkingBookmark).osmEditTarget?.siteKind)
     }
 }

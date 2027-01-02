@@ -285,6 +285,7 @@ fun OsmEditPage(
                     fieldsEnabled = fieldsEnabled,
                     verificationEnabled = !fetching,
                     showClosedOption = canMarkClosed,
+                    siteServices = osmSiteServicesForEdit(baseTags, target.siteKind),
                 )
             }
         }
@@ -301,6 +302,7 @@ internal fun OsmPlaceDetailSections(
     fieldsEnabled: Boolean,
     verificationEnabled: Boolean,
     showClosedOption: Boolean,
+    siteServices: List<OsmSiteService> = emptyList(),
 ) {
     WriteSection("Details") {
         val hoursTrimmed = form.openingHours.trim()
@@ -351,6 +353,20 @@ internal fun OsmPlaceDetailSections(
             modifier = Modifier.fillMaxWidth().floatingLabelClearance("Website"),
         )
     }
+
+    OsmSiteServicesSection(
+        services = siteServices,
+        answers = form.services,
+        enabled = fieldsEnabled,
+        onAnswer = { service, answer ->
+            onFormChange(
+                form.copy(
+                    services = if (answer == null) form.services - service else form.services + (service to answer),
+                ),
+            )
+        },
+        baseTags = baseTags,
+    )
 
     WriteSection("Accessibility and diet") {
         Text("Wheelchair access", style = MaterialTheme.typography.labelLarge)
@@ -419,7 +435,13 @@ internal fun OsmPlaceDetailSections(
                 label = kind.label,
                 answer = form.payments[kind],
                 enabled = fieldsEnabled,
-                onAnswer = { answer -> onFormChange(form.copy(payments = form.payments + (kind to answer))) },
+                onAnswer = { answer ->
+                    onFormChange(
+                        form.copy(
+                            payments = if (answer == null) form.payments - kind else form.payments + (kind to answer),
+                        ),
+                    )
+                },
                 note = unmappedChipOsmValue(baseTags, kind.osmKey)?.let { "On OpenStreetMap: $it" },
             )
         }
@@ -460,6 +482,40 @@ fun yesNoChipTag(
     label: String,
     yes: Boolean,
 ): String = "yes-no:$label:${if (yes) "Yes" else "No"}"
+
+/**
+ * Shared **Services** section for caravan sites, camp sites, and car parks, used by both
+ * [OsmAddPlacePage] and [OsmEditPage]. When [baseTags] is provided, unmapped OpenStreetMap tag
+ * values and unset-row related tags (`laundry`, `charge`, `sanitary_dump_station:grey_water`,
+ * `sanitary_dump_station:chemical_toilet`) are displayed below each row via [osmSiteServiceNote]
+ * so mappers see them before answering.
+ */
+@Composable
+internal fun OsmSiteServicesSection(
+    services: List<OsmSiteService>,
+    answers: Map<OsmSiteService, Boolean?>,
+    enabled: Boolean,
+    onAnswer: (OsmSiteService, Boolean?) -> Unit,
+    baseTags: Map<String, String>? = null,
+) {
+    if (services.isEmpty()) return
+    WriteSection("Services") {
+        Text(
+            "Answer what you saw and leave the rest open. Overnight searches filter by these.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        services.forEach { service ->
+            YesNoRow(
+                label = service.label,
+                answer = answers[service],
+                enabled = enabled,
+                onAnswer = { answer -> onAnswer(service, answer) },
+                note = osmSiteServiceNote(baseTags, service),
+            )
+        }
+    }
+}
 
 /**
  * One Yes/No question of an OpenStreetMap form, [label] with its [note] beside a Yes and a No chip: tapping the
@@ -831,23 +887,24 @@ private inline fun <E : Enum<E>> restoreOptionalEnum(
         else -> onInvalid()
     }
 
-internal fun encodeOsmPayments(payments: Map<OsmPaymentKind, Boolean?>): String =
-    payments.entries
+internal fun <E : Enum<E>> encodeYesNoMap(values: Map<E, Boolean?>): String =
+    values.entries
         .mapNotNull { (k, v) -> v?.let { "${k.name}=$it" } }
         .joinToString(",")
 
-private inline fun decodeOsmPayments(
+internal inline fun <E : Enum<E>> decodeYesNoMap(
     raw: String,
+    entries: List<E>,
     onInvalid: () -> Nothing,
-): Map<OsmPaymentKind, Boolean?> {
+): Map<E, Boolean> {
     if (raw.isEmpty()) return emptyMap()
     return buildMap {
         for (entry in raw.split(',')) {
             val parts = entry.split('=')
             if (parts.size != 2) onInvalid()
-            val kind = OsmPaymentKind.entries.firstOrNull { it.name == parts[0] } ?: onInvalid()
+            val key = entries.firstOrNull { it.name == parts[0] } ?: onInvalid()
             val value = parts[1].toBooleanStrictOrNull() ?: onInvalid()
-            put(kind, value)
+            put(key, value)
         }
     }
 }
@@ -864,11 +921,13 @@ internal val OsmPlaceFormSaver: Saver<OsmPlaceFormState, Any> =
                 form.vegetarian?.name,
                 form.closedForGood,
                 form.surveyed,
-                encodeOsmPayments(form.payments),
+                encodeYesNoMap(form.payments),
+                encodeYesNoMap(form.services),
             )
         },
         restore = { saved ->
-            if (saved.size != 9) return@listSaver null
+            // 9 items: saved before services were asked on edit forms, or passed by OsmAddPlaceFormSaver.
+            if (saved.size != 9 && saved.size != 10) return@listSaver null
             val openingHours = saved[0] as? String ?: return@listSaver null
             val phone = saved[1] as? String ?: return@listSaver null
             val website = saved[2] as? String ?: return@listSaver null
@@ -878,7 +937,14 @@ internal val OsmPlaceFormSaver: Saver<OsmPlaceFormState, Any> =
             val closedForGood = saved[6] as? Boolean ?: return@listSaver null
             val surveyed = saved[7] as? Boolean ?: return@listSaver null
             val paymentsRaw = saved[8] as? String ?: return@listSaver null
-            val payments = decodeOsmPayments(paymentsRaw) { return@listSaver null }
+            val payments = decodeYesNoMap(paymentsRaw, OsmPaymentKind.entries) { return@listSaver null }
+            val services =
+                if (saved.size == 9) {
+                    emptyMap()
+                } else {
+                    val servicesRaw = saved[9] as? String ?: return@listSaver null
+                    decodeYesNoMap(servicesRaw, OsmSiteService.entries) { return@listSaver null }
+                }
             OsmPlaceFormState(
                 openingHours = openingHours,
                 phone = phone,
@@ -887,6 +953,7 @@ internal val OsmPlaceFormSaver: Saver<OsmPlaceFormState, Any> =
                 vegan = vegan,
                 vegetarian = vegetarian,
                 payments = payments,
+                services = services,
                 closedForGood = closedForGood,
                 surveyed = surveyed,
             )
@@ -906,6 +973,12 @@ fun OsmEditRoute(
     waitingEditId: String? = null,
 ) {
     val waitingEdit = remember(waitingEditId) { waitingEditId?.let { osmEdits.waitingEdit(it) } }
+    val effectiveTarget =
+        if (target.siteKind == null && waitingEdit?.target?.siteKind != null) {
+            target.copy(siteKind = waitingEdit.target.siteKind)
+        } else {
+            target
+        }
     val pageId = rememberSaveable(waitingEditId) { waitingEditId ?: Random.nextLong().toULong().toString(36) }
     var form by rememberSaveable(stateSaver = OsmPlaceFormSaver) {
         mutableStateOf(
@@ -969,15 +1042,28 @@ fun OsmEditRoute(
             "Your OpenStreetMap sign-in is on ${it.serverName}, while Settings uses $activeServerName."
         }
 
+    fun pruneHiddenServices(
+        current: OsmPlaceFormState,
+        liveTags: Map<String, String>?,
+    ): OsmPlaceFormState {
+        liveTags ?: return current
+        val allowed = osmSiteServicesForEdit(liveTags, effectiveTarget.siteKind).toSet()
+        val liveServices = OsmPlaceFormState.fromOsmTags(liveTags).services
+        val prunedServices =
+            current.services.filterKeys { it in allowed } +
+                liveServices.filterKeys { it !in allowed }
+        return if (prunedServices == current.services) current else current.copy(services = prunedServices)
+    }
+
     val scope = rememberCoroutineScope()
-    LaunchedEffect(target.osm, waitingEditId) {
+    LaunchedEffect(effectiveTarget.osm, waitingEditId) {
         if (baseTagsLoaded || (waitingEdit == null && formInitialized)) {
             fetching = false
             return@LaunchedEffect
         }
         fetching = true
         fetchError = null
-        when (val result = osmEdits.fetchLive(target.osm)) {
+        when (val result = osmEdits.fetchLive(effectiveTarget.osm)) {
             is OsmEditFetchResult.Loaded -> {
                 baseTags = result.element.tags
                 baseTagsLoaded = true
@@ -989,9 +1075,11 @@ fun OsmEditRoute(
                             } else {
                                 waitingEdit.patch.applyTo(result.element.tags)
                             }
-                        OsmPlaceFormState
-                            .fromOsmTags(patched)
-                            .copy(closedForGood = waitingEdit.patch.closedForGood, surveyed = waitingEdit.surveyed)
+                        val restored =
+                            OsmPlaceFormState
+                                .fromOsmTags(patched)
+                                .copy(closedForGood = waitingEdit.patch.closedForGood, surveyed = waitingEdit.surveyed)
+                        if (reviewing) restored else pruneHiddenServices(restored, result.element.tags)
                     } else {
                         OsmPlaceFormState.fromOsmTags(result.element.tags)
                     }
@@ -1027,22 +1115,17 @@ fun OsmEditRoute(
             fetchError != OsmEditFetchResult.Deleted &&
             (shownSend as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.NoAnswer &&
             (shownSend as? OsmEditSend.NotSent)?.answer != OsmEditAnswer.Deleted
-    SystemBack(
-        onBack =
-            if (backToFormOnSystemBack) {
-                {
-                    osmEdits.clearSend(pageId)
-                    seen = null
-                    clearedWaitingSend = true
-                    reviewing = false
-                }
-            } else {
-                close
-            },
-    )
+    val backToForm: () -> Unit = {
+        osmEdits.clearSend(pageId)
+        seen = null
+        clearedWaitingSend = true
+        form = pruneHiddenServices(form, baseTags)
+        reviewing = false
+    }
+    SystemBack(onBack = if (backToFormOnSystemBack) backToForm else close)
 
     OsmEditPage(
-        target = target,
+        target = effectiveTarget,
         form = form,
         onFormChange = {
             form = it
@@ -1055,24 +1138,20 @@ fun OsmEditRoute(
         onReview = {
             val (_, changes) = buildOsmPlaceDiff(baseTags, form)
             if (comment.isBlank()) {
-                comment = buildOsmChangesetComment(target.name, changes, form.closedForGood)
+                comment = buildOsmChangesetComment(effectiveTarget.name, changes, form.closedForGood)
             }
             reviewing = true
         },
-        onBackToForm = {
-            osmEdits.clearSend(pageId)
-            seen = null
-            clearedWaitingSend = true
-            reviewing = false
-        },
+        onBackToForm = backToForm,
         comment = comment,
         onCommentChange = { comment = it },
         send = shownSend,
         onSend = {
             val (patch, changes) = buildOsmPlaceDiff(baseTags, form)
-            val sendComment = comment.trim().ifEmpty { buildOsmChangesetComment(target.name, changes, form.closedForGood) }
+            val sendComment =
+                comment.trim().ifEmpty { buildOsmChangesetComment(effectiveTarget.name, changes, form.closedForGood) }
             clearedWaitingSend = true
-            osmEdits.send(pageId, target, patch, sendComment, form.surveyed)
+            osmEdits.send(pageId, effectiveTarget, patch, sendComment, form.surveyed)
             osmEdits.sends.value[pageId]?.let { s ->
                 seen = if (s is OsmEditSend.NotSent && s.answer != OsmEditAnswer.NoAnswer) null else s.seen()
             }

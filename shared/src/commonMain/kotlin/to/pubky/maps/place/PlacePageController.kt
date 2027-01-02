@@ -192,16 +192,15 @@ data class PlacePageState(
 
     /**
      * True when the active OSM source queried EV charger `socket:*` tags (a Pinakes card with OSM
-     * details, Overpass category search, or an offline area saved after plug columns were added).
+     * details, Overpass category search, or an offline area saved after plug columns were added), or
+     * the place's facts hold one ([PlaceRef.plugsAsked]).
      */
     internal val askedPlugs: Boolean
         get() =
             if (cardOsm != null) {
                 true
             } else {
-                keptDetails?.askedPlugs == true ||
-                    place.askedPlugs ||
-                    place.facts.keys.any { it == "amenity" || it.startsWith("socket:") }
+                keptDetails?.askedPlugs == true || place.plugsAsked
             }
 
     private val cardOsm: OsmDetails? get() = card.osmDetails()

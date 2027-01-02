@@ -122,13 +122,13 @@ data class SearchResult(
     /** True when people referenced the place on Pubky (Pinakes knows it). */
     val onPubky: Boolean get() = pinakesRank != null
 
-    /** True when this result represents an OpenStreetMap EV charging station (`amenity=charging_station`). */
+    /** True when this result represents an OpenStreetMap EV charging station (`amenity=charging_station`, also in a `;` list). */
     internal val isChargingStation: Boolean
         get() =
             to.pubky.maps.place
                 .isChargingStation(category = place.category, facts = place.facts)
 
-    /** True when this result represents an OpenStreetMap fuel station (`amenity=fuel`). */
+    /** True when this result represents an OpenStreetMap fuel station (`amenity=fuel`, also in a `;` list). */
     internal val isFuelStation: Boolean
         get() =
             to.pubky.maps.place
@@ -167,14 +167,21 @@ data class SearchResult(
         return place.category?.trim()?.lowercase() in CAMPSITE_CATEGORY_LABELS
     }
 
-    /** First-line price and utility icon summary for overnight/camping/motorhome rows. */
-    internal fun overnightSummary(): OvernightRowSummary? =
-        overnightRowSummary(
+    /**
+     * First-line price and utility icon summary for overnight/camping/motorhome rows; a place that is a charger
+     * or petrol station only second (`amenity=parking;charging_station`) keeps it.
+     */
+    internal fun overnightSummary(): OvernightRowSummary? {
+        val otherFirst =
+            to.pubky.maps.place
+                .isNamedByOtherAmenity(place.facts)
+        return overnightRowSummary(
             isOvernightPlace = isOvernightPlace,
-            isChargingStation = isChargingStation,
-            isFuelStation = isFuelStation,
+            isChargingStation = isChargingStation && !otherFirst,
+            isFuelStation = isFuelStation && !otherFirst,
             osm = osmDetails,
         )
+    }
 
     /** Parsed OSM `maxlength` in metres, or null when absent or unparseable. */
     internal fun maxLengthMeters(): Double? = osmDetails?.maxLengthMeters ?: parseMaxLengthMeters(place.facts)
@@ -1563,21 +1570,29 @@ private val LANDMARK_TAGS: Map<String, Set<String>?> =
         "waterway" to setOf("river", "waterfall"),
     )
 
+/** Whether [key] is in this map and names every value (a `null` set) or one of [values]. */
 private fun Map<String, Set<String>?>.has(
     key: String,
-    value: String?,
-): Boolean = containsKey(key) && (this[key] == null || value in this[key].orEmpty())
+    values: List<String>,
+): Boolean = containsKey(key) && (this[key] == null || values.any { it in this[key].orEmpty() })
 
+/**
+ * How much a name alone means a place tagged [key]=[value], case ignored. A `;` list counts each
+ * value ([osmTagValues]), and a landmark value wins over a minor one: `tourism=museum;information`
+ * is the museum, `highway=bus_stop;crossing` the bus stop.
+ */
 internal fun prominenceOf(
     key: String?,
     value: String?,
-): Prominence =
-    when {
-        key == null -> Prominence.Ordinary
-        MINOR_TAGS.has(key, value) -> Prominence.Minor
-        LANDMARK_TAGS.has(key, value) -> Prominence.Landmark
+): Prominence {
+    val normalizedKey = key?.trim()?.lowercase() ?: return Prominence.Ordinary
+    val values = value.osmTagValues()
+    return when {
+        LANDMARK_TAGS.has(normalizedKey, values) -> Prominence.Landmark
+        MINOR_TAGS.has(normalizedKey, values) -> Prominence.Minor
         else -> Prominence.Ordinary
     }
+}
 
 /** The same for a Pinakes card's schema.org type. */
 internal fun prominenceOf(schemaType: String?): Prominence =
@@ -1721,8 +1736,10 @@ private val SETTLEMENT_PHOTON_TYPES = setOf("city", "locality", "district")
 private val SETTLEMENT_OSM_VALUES =
     setOf("city", "town", "village", "hamlet", "suburb", "quarter", "borough", "municipality", "locality")
 
+/** A settlement by Photon's type or by any value of its `place` tag (`place=hamlet;village`), case ignored. */
 private fun PhotonPlace.isSettlement(): Boolean =
-    type in SETTLEMENT_PHOTON_TYPES || (osmKey == "place" && osmValue in SETTLEMENT_OSM_VALUES)
+    type in SETTLEMENT_PHOTON_TYPES ||
+        (osmKey?.trim()?.lowercase() == "place" && osmValue.osmTagValues().any { it in SETTLEMENT_OSM_VALUES })
 
 /**
  * [word] ([normalizeForMatch]) with umlauts typed as "ae", "oe" and "ue" written "a", "o" and "u",
@@ -2154,10 +2171,18 @@ internal fun List<PhotonPlace>.photonAdmittedBy(
         filter { category.admits(it.osmKey, it.osmValue, it.osm?.let(keptFacts::get).orEmpty()) }
     }
 
+/**
+ * Whether [this] carries every fact of [requiredFacts]: the key with a value (an empty set asks only
+ * for one), one of the allowed values in its `;` list, and no `no` there unless `no` is allowed, so a
+ * mixed `motorhome=yes;no` or `fuel:lpg=yes;no` does not count as a yes.
+ */
 internal fun Map<String, String>.matchesRequiredFacts(requiredFacts: Map<String, Set<String>>): Boolean =
     requiredFacts.all { (key, allowed) ->
-        val raw = this[key] ?: return@all false
-        if (allowed.isEmpty()) return@all true
-        val factValues = raw.osmTagValues()
-        allowed.any { it.trim().lowercase() in factValues }
+        val factValues = osmTagValues(key)
+        if (factValues.isEmpty()) return@all false
+        val wanted = allowed.mapTo(mutableSetOf()) { it.trim().lowercase() }
+        if (wanted.isEmpty()) return@all true
+        (NO_VALUE !in factValues || NO_VALUE in wanted) && wanted.any { it in factValues }
     }
+
+private const val NO_VALUE = "no"

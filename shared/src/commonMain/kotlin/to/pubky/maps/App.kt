@@ -100,6 +100,7 @@ import to.pubky.maps.osm.OsmAccountUi
 import to.pubky.maps.osm.OsmAddPlaceRoute
 import to.pubky.maps.osm.OsmEditRoute
 import to.pubky.maps.osm.OsmEditTarget
+import to.pubky.maps.osm.OsmSiteKind
 import to.pubky.maps.osm.notesAndEditsWaitingSummary
 import to.pubky.maps.osm.osmIdOfRouteText
 import to.pubky.maps.osm.routeText
@@ -294,6 +295,7 @@ internal data class OsmEditDestination(
     val lat: String? = null,
     val lon: String? = null,
     val waitingEditId: String? = null,
+    val siteKind: String? = null,
 ) {
     constructor(
         target: OsmEditTarget,
@@ -304,11 +306,13 @@ internal data class OsmEditDestination(
         lat = target.point?.lat?.toString(),
         lon = target.point?.lon?.toString(),
         waitingEditId = waitingEditId,
+        siteKind = target.siteKind?.name,
     )
 
     fun target(): OsmEditTarget? {
         val parsedOsm = osmIdOfRouteText(osm) ?: return null
-        return OsmEditTarget(osm = parsedOsm, name = name, point = parseDestinationPoint(lat, lon))
+        val parsedSiteKind = siteKind?.let { raw -> OsmSiteKind.entries.firstOrNull { it.name == raw } }
+        return OsmEditTarget(osm = parsedOsm, name = name, point = parseDestinationPoint(lat, lon), siteKind = parsedSiteKind)
     }
 }
 

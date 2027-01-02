@@ -2722,6 +2722,30 @@ class PlacePageControllerTest {
         }
 
     @Test
+    fun aMotorhomesLayerDumpStationWithAChargerInItsAmenityListSaysNoMissingPlug() =
+        runTest {
+            // The Motorhomes layer keeps `amenity` but never asks for `socket:*`: its charger in a `;` list has
+            // no plugs to miss, so the page must not say "Plug not known".
+            val osmId = OsmId(OsmType.Node, 270803096)
+            val data = FakePlaceData().apply { pinakesDown = true }
+            val pages = PlacePageController(data, null, this, io = UnconfinedTestDispatcher(testScheduler))
+            val dump =
+                MotorhomePlace(
+                    osm = osmId,
+                    lat = 52.52,
+                    lon = 13.405,
+                    name = "Aire Spree",
+                    kind = MotorhomeKind.DumpStation,
+                    facts = mapOf("amenity" to "sanitary_dump_station;charging_station"),
+                )
+            pages.open(dump.toPlaceRef())
+            advanceUntilIdle()
+            val state = assertNotNull(pages.state.value)
+            assertTrue(isChargingStation(state.place.category, null, state.osmFacts))
+            assertFalse(state.askedPlugs)
+        }
+
+    @Test
     fun oldKeptAreaWithoutPlugQueryLeavesAskedPlugsFalseWhileNewKeptAreaSetsTrue() =
         runTest {
             val osmId = OsmId(OsmType.Node, 270803095)

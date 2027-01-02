@@ -24,6 +24,8 @@ import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceRef
 import to.pubky.maps.place.PlaceSource
 import to.pubky.maps.place.SeasonState
+import to.pubky.maps.place.isChargingStation
+import to.pubky.maps.place.isFuelStation
 import to.pubky.maps.place.isMotorhomePlace
 import to.pubky.maps.place.isMotorhomeSite
 import to.pubky.maps.place.isOvernightOpenOrInSeason
@@ -1962,5 +1964,65 @@ class MotorhomeDetailsAndSearchTest {
             )
         assertEquals(listOf(multiWater), listOf(multiWater, multiDump).applyOvernightFilter(OvernightFilters(water = true)))
         assertEquals(listOf(multiDump), listOf(multiWater, multiDump).applyOvernightFilter(OvernightFilters(dump = true)))
+    }
+
+    @Test
+    fun semicolonDelimitedAmenityCountsAsChargerOrFuelAndCarParkFirstKeepsOvernightLine() {
+        assertTrue(isChargingStation(facts = mapOf("amenity" to "parking;charging_station")))
+        assertTrue(isChargingStation(facts = mapOf("amenity" to " Charging_Station ; parking")))
+        assertTrue(isChargingStation(osmCategory = "amenity/parking;charging_station"))
+        assertTrue(isChargingStation(category = "amenity/parking;charging_station"))
+        assertTrue(isFuelStation(facts = mapOf("amenity" to "fuel;car_wash")))
+        assertTrue(isFuelStation(osmCategory = "amenity/car_wash;fuel"))
+        assertFalse(isChargingStation(facts = mapOf("amenity" to "parking;charging_stations")))
+        assertFalse(isChargingStation(osmCategory = "tourism/charging_station"))
+        assertFalse(isFuelStation(facts = mapOf("shop" to "fuel")))
+        assertFalse(isFuelStation(osmCategory = "shop/fuel"))
+        assertFalse(isFuelStation(category = "amenity/parking"))
+
+        fun row(amenity: String): SearchResult {
+            val facts = mapOf("amenity" to amenity, "motorhome" to "yes", "fee" to "no", "power_supply" to "yes")
+            return SearchResult(
+                place =
+                    PlaceRef(
+                        uri = "osm:node/9410",
+                        name = "Aire Nakano",
+                        point = GeoPoint(35.70, 139.66),
+                        osm = OsmId(OsmType.Node, 9410),
+                        category = categoryOf("amenity", amenity, null),
+                        source = PlaceSource.Map,
+                        facts = facts,
+                    ),
+                kind = PlaceKind.Parking,
+                osmDetails = OsmDetails.from(facts),
+            )
+        }
+        // A car park first that also has a charger: charger facts, and the overnight line stays.
+        val carParkFirst = row("parking;charging_station")
+        assertTrue(carParkFirst.isChargingStation)
+        assertEquals(
+            OvernightRowSummary(priceText = "Free", hasPower = true, hasWater = false, hasDump = false),
+            carParkFirst.overnightSummary(),
+        )
+        // The overnight line above says "Free" and the power: the details line does not repeat them.
+        assertEquals(
+            "${to.pubky.maps.place.PLUG_NOT_KNOWN} · Motorhomes allowed",
+            carParkFirst.rowDetailsSummary(
+                includeMissingPlug = true,
+                includeOvernightAmenities = false,
+                unit = DistanceUnit.Kilometres,
+            ),
+        )
+        // With no overnight line the details line keeps the price.
+        assertEquals(
+            "${to.pubky.maps.place.PLUG_NOT_KNOWN} · Free · Motorhomes allowed · Power hookup",
+            carParkFirst.rowDetailsSummary(includeMissingPlug = true, unit = DistanceUnit.Kilometres),
+        )
+        // A charger or petrol station first keeps today's rule: no overnight line.
+        assertNull(row("charging_station;parking").overnightSummary())
+        val fuelFirst = row("fuel;car_wash")
+        assertTrue(fuelFirst.isFuelStation)
+        assertNull(fuelFirst.overnightSummary())
+        assertNotNull(row("parking").overnightSummary())
     }
 }

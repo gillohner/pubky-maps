@@ -648,10 +648,7 @@ internal fun OvernightSpotCard(
     modifier: Modifier = Modifier,
 ) {
     val place = result.place
-    val summary =
-        remember(result.isOvernightPlace, result.isChargingStation, result.isFuelStation, result.osmDetails) {
-            result.overnightSummary()
-        }
+    val summary = rememberOvernightSummary(result)
     val distance = distanceText(userLocation, place.point, currentDistanceUnit)?.let(::unbrokenFact)
     val schedule = remember(result.openingHours) { result.openingHours?.let(OpeningSchedule::parse) }
     val opening =

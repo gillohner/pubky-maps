@@ -149,6 +149,18 @@ class DeparturesScreenshotTest {
         capture("place-departures-large-font-phone", 412, 915, dark = false, largeFont = true) { pages.Page(hb, SheetStop.Full, hbActions) }
 
     @Test
+    fun largeFontSplitPhoneLight() =
+        capture("place-departures-large-font-splitphone", 280, 640, dark = false, largeFont = true) {
+            pages.Page(hb, SheetStop.Full, hbActions)
+        }
+
+    @Test
+    fun largeFontSplitPhoneDark() =
+        capture("place-departures-large-font-splitphone", 280, 640, dark = true, largeFont = true) {
+            pages.Page(hb, SheetStop.Full, hbActions)
+        }
+
+    @Test
     fun tramStopPhoneLight() =
         capture("place-departures-tram-stop-phone", 412, 915, dark = false) {
             pages.Page(
@@ -235,6 +247,12 @@ class DeparturesScreenshotTest {
     @Test
     fun internationalLargeFontPhoneLight() =
         capture("place-departures-berlin-large-font-phone", 412, 915, dark = false, largeFont = true) {
+            pages.Page(berlin, SheetStop.Full, berlinActions)
+        }
+
+    @Test
+    fun internationalLargeFontPhoneDark() =
+        capture("place-departures-berlin-large-font-phone", 412, 915, dark = true, largeFont = true) {
             pages.Page(berlin, SheetStop.Full, berlinActions)
         }
 

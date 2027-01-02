@@ -76,10 +76,12 @@ With an empty field the page shows, in this order:
 
 ## Results
 
-- The same OpenStreetMap place from both sources is one result, and a stop's platforms, stop
-  positions and poles are one stop. When kept offline details tag a street-level stop with vehicle
-  modes (`tram`, `light_rail`, `bus`, `monorail`, ...), the result row and saved recent search show
-  that kind (`"Tram stop"` instead of `"Bus stop"`) without a new request.
+- The same OpenStreetMap place from both sources is one result. A stop and the platforms, stop
+  positions, poles and stops of the same kind with its name within 150 m are one stop, also when
+  the stop's tag lists more values (`highway=bus_stop;crossing`); farther away they are rows of
+  their own. When kept offline details tag a street-level stop with vehicle modes (`tram`,
+  `light_rail`, `bus`, `monorail`, ...), the result row and saved recent search show that kind
+  (`"Tram stop"` instead of `"Bus stop"`) without a new request.
 - The list starts with a result. The places on screen come first, with no title; what you may have
   meant further away follows under "Elsewhere", which keeps at least five rows when there are that
   many. A list wholly on screen, or wholly elsewhere (the map goes to those), has no title.
@@ -90,8 +92,10 @@ With an empty field the page shows, in this order:
   power hookup, fresh water and dump station icons where known, then one line of facts
   ("Café · 790 m · Open · Closes 18:00": its kind, how far it is from you in the active
   [Distance](settings-and-servers.md#map) unit, and whether it is open), optional EV charging or
-  fuel facts ("2× CCS 300 kW · Fastned · Paid · Contactless", **"Plug not known"**, or "Diesel,
-  Petrol 95, LPG, AdBlue"),
+  fuel facts ("2× CCS 300 kW · Fastned · Paid · Contactless", **"Plug not known"** where the source
+  asked for plugs, or "Diesel, Petrol 95, LPG, AdBlue"; also on a place whose `amenity` is a `;`
+  list such as `parking;charging_station` or `fuel;car_wash`, which gets its charger status and
+  fuel prices too, and a car park first, such as `parking;charging_station`, keeps its price and icons line),
   and its address (repeating price, power, fresh water or dump labels is omitted when shown above). A place people referenced on Pubky has a small teal mark at the row's end, the
   badge such a place has on the map; TalkBack says "On Pubky". Fuel prices, EV/motorhome details,
   and facts wrap in full (`factsLine`, `keepFactSeparators`, `unbrokenFact` and `keepUnitSpaces`
@@ -229,6 +233,8 @@ language(s) of the country in view (using OpenStreetMap iD preset translations a
 language boundaries), beside English extra words such as "ATM" and "toilet". It queries Overpass
 and downloaded offline areas/regions by OpenStreetMap tag in addition to Pinakes (`category=<key>/<value>`),
 Photon, and the base map's tiles, and marks every place of that kind in view beyond the list's pins.
+A downloaded region also finds a place by any value of a `;` list (`restaurant;cafe` is a café and a
+restaurant); Overpass and downloaded areas find only a place whose tag is that value alone.
 
 - Places of that kind in view come first, then the nearest nearby places (`85%` distance + `15%`
   Pubky collections); Overpass queries from the map's centre outward (300 m, 1 km, then the box)
@@ -236,7 +242,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   the finished rings are kept for that search without caching the partial answer); name-only matches
   follow, while far matches (beyond the local
   radius) appear only under **Everywhere** (except a Photon settlement such as a city or town whose
-  whole name equals the typed word, which stays in the list).
+  whole name equals the typed word, which stays in the list). A place counts as a settlement by
+  Photon's type or by any value of its `place` tag (`place=hamlet;village`).
 - For EV charging (`charging_station`) and petrol station (`fuel`) category searches, Overpass and
   kept offline details also carry plug counts and output power (`socket:*`, `socket:*:output`),
   fuel types (`fuel:*` including `lpg` and `adblue`), `operator`, `fee`/`charge`, and `payment:*`
@@ -313,7 +320,8 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   motorhome access, power supply, fresh/drinking water, dump station, max length, max height (not on
   the row of a car park or petrol station that says nothing else for motorhomes), season and fee
   into search result rows and opened place pages. Searching for `LPG` (`autogas`, `GPL`, `GLP`)
-  narrows `amenity=fuel` queries in Overpass and offline regions/areas by `fuel:lpg=yes|only`,
+  narrows `amenity=fuel` queries in Overpass and offline regions/areas by `fuel:lpg=yes|only`
+  (a station whose list also says `no`, such as `yes;no`, is not an LPG station),
   skips asking Pinakes for all petrol stations by category, hides base-map tile fuel badges that
   lack LPG tags, and reports `"Your offline maps don't say who sells LPG"` when offline maps lack
   kept `fuel:lpg` details.
@@ -322,15 +330,15 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   campsites (except `access=private|no`, `motorhome=no`, `caravans=no` or `caravan=no`; a campsite
   that says nothing stays in), and car parks that allow motorhomes to park (`motorhome=yes` or
   `designated`, except `access=private|no|customers`, `overnight=no` or `camping=no`; a car park
-  that says nothing about motorhomes is left out from every source including Pinakes and active
-  `#tag` filters, and offline a region or area
+  whose `motorhome` list also says `no`, such as `yes;no`, or that says nothing about motorhomes
+  is left out from every source including Pinakes and active `#tag` filters, and offline a region or area
   lists a car park only when its kept details carry that tag). List rows and search pins draw
   each place's own kind icon (motorhome site, campsite or parking, also when `tourism` or
   `amenity` is a `;` list such as `caravan_site;camp_site`, where category labels take the first
   tag, **No campsites** excludes any site carrying `camp_site`, client-side category matching, tag
   admission rules (including Pinakes admission and `;`-delimited fact values) and Overpass CSV
-  parsing evaluate every value in the list while Overpass, offline and map-tile tag queries ask for
-  exact single tag values, and the Motorhomes map layer prioritizes caravan sites over campsites), show price or `"Free"` and
+  parsing evaluate every value in the list, while Overpass, downloaded areas and map-tile tag
+  queries ask for exact single tag values (a downloaded region finds every value), and the Motorhomes map layer prioritizes caravan sites over campsites), show price or `"Free"` and
   small power, water and dump icons on the first line where known (short prices inline, long tariffs
   shown as `"Paid"` while the full text stays on the place page), and hide overnight/camping
   sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**, or
@@ -599,7 +607,10 @@ from recent searches**; only TalkBack's action removes it at once.
 ## Ranking
 
 `SearchRanking` ranks the merged answers by text match, distance, each source's order, prominence,
-preferred fuel from **Settings → My vehicle** on `amenity=fuel` searches, and Pubky collections. The
+preferred fuel from **Settings → My vehicle** on `amenity=fuel` searches, and Pubky collections. A
+landmark (a museum, a peak, a town) ranks higher and a stop or signpost named after a place lower; a
+tag that lists several values counts each of them, and a landmark value wins, so
+`tourism=museum;information` is a museum and `highway=bus_stop;crossing` a stop. The
 ranking is checked against a fixed Zürich query set with recorded answers
 (`shared/src/commonTest/fixtures/search/`, refreshed by `scripts/search/record-fixtures.py`).
 
@@ -732,11 +743,14 @@ These rules hold for regions and custom areas alike.
 - When the query names a town or district, the other words are looked up around it too ("cafe
   uster" from Zürich). The town is the label whose whole name is typed: "coop bern" is the Coops
   of Bern. A city or a town is also told by one whole word of its name or, in a region, of its
-  other names, of 4 letters or more: "coop biel" is the Coops of Biel/Bienne. Beside a city or town
-  named in full (within 10 km), another city or town named by no other typed word counts only by
-  a whole part of its name or a word of its other names: "restaurant bern" lists the restaurants
+  other names, of 4 letters or more: "coop biel" is the Coops of Biel/Bienne. When the nearest
+  place named in full is a city or town, another city or town within 10 km of it counts only by a
+  whole part of its name or a word of its other names if the cities and towns named in full beside
+  it (within 10 km) hold every typed word of its names. So "restaurant bern" lists the restaurants
   of Bern, not those of Muri bei Bern, which lie nearer Zürich ("coop bern ostermundigen" does
-  not look around Muri bei Bern either), while "coop bern muri" lists the Coops of Muri bei Bern. A word of another
+  not look around Muri bei Bern either), while "coop bern muri" lists the Coops of Muri bei Bern
+  (not when a town named Muri lies beside it too). "coop zurich bern" looks around Zürich and Muri
+  bei Bern: Muri bei Bern lies far from Zürich, the town looked around. A word of another
   name stands for the town only when no place has the words as typed: "coop genf" is the Coops
   of Genève, whose rows say "Genève", while "restaurant felix" stays the restaurant named Felix
   and not the restaurants of Arbon (Arbor Felix). Umlauts typed as "ae", "oe" and "ue" count in

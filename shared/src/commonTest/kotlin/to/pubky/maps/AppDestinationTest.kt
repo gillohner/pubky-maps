@@ -6,6 +6,7 @@ import to.pubky.maps.links.OsmId
 import to.pubky.maps.links.OsmType
 import to.pubky.maps.osm.NoteTarget
 import to.pubky.maps.osm.OsmEditTarget
+import to.pubky.maps.osm.OsmSiteKind
 import to.pubky.maps.place.StreetViewStart
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -61,6 +62,14 @@ class AppDestinationTest {
         val roundTripped = json.decodeFromString<OsmEditDestination>(json.encodeToString(OsmEditDestination.serializer(), valid))
         assertEquals(OsmEditTarget(OsmId(OsmType.Way, 7L), "Cafe", GeoPoint(47.37, 8.54)), roundTripped.target())
         assertEquals("edit-1", roundTripped.waitingEditId)
+
+        val camp = OsmEditDestination(OsmEditTarget(OsmId(OsmType.Way, 8L), "Camp Bondi", GeoPoint(-33.89, 151.27), OsmSiteKind.CampSite))
+        val campRoundTripped = json.decodeFromString<OsmEditDestination>(json.encodeToString(OsmEditDestination.serializer(), camp))
+        assertEquals(
+            OsmEditTarget(OsmId(OsmType.Way, 8L), "Camp Bondi", GeoPoint(-33.89, 151.27), OsmSiteKind.CampSite),
+            campRoundTripped.target(),
+        )
+        assertNull(OsmEditDestination(osm = "Way/8", siteKind = "UnknownKind").target()?.siteKind)
 
         assertNull(OsmEditDestination(osm = "invalid", lat = "47.37", lon = "8.54").target())
         assertNull(OsmEditDestination(osm = "Node/0", lat = "47.37", lon = "8.54").target())

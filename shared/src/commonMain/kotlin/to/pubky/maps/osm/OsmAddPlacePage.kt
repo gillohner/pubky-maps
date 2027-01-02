@@ -388,30 +388,18 @@ fun OsmAddPlacePage(
                     )
                 }
 
-                val services = osmSiteServicesFor(form.category)
-                if (services.isNotEmpty()) {
-                    WriteSection("Services") {
-                        Text(
-                            "Answer what you saw and leave the rest open. Overnight searches filter by these.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                OsmSiteServicesSection(
+                    services = osmSiteServicesFor(form.category),
+                    answers = form.services,
+                    enabled = !fetchingNearby,
+                    onAnswer = { service, answer ->
+                        onFormChange(
+                            form.copy(
+                                services = if (answer == null) form.services - service else form.services + (service to answer),
+                            ),
                         )
-                        services.forEach { service ->
-                            YesNoRow(
-                                label = service.label,
-                                answer = form.services[service],
-                                enabled = !fetchingNearby,
-                                onAnswer = { answer ->
-                                    onFormChange(
-                                        form.copy(
-                                            services = if (answer == null) form.services - service else form.services + (service to answer),
-                                        ),
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
+                    },
+                )
 
                 OsmPlaceDetailSections(
                     form = form.details,
@@ -464,7 +452,11 @@ private fun NearbyPlacesList(
                         if (canUpdate) {
                             {
                                 OutlinedButton(
-                                    onClick = { onSwitchToEdit(OsmEditTarget(place.osm, place.name, place.point)) },
+                                    onClick = {
+                                        onSwitchToEdit(
+                                            OsmEditTarget(place.osm, place.name, place.point, osmSiteKindForTags(place.tags)),
+                                        )
+                                    },
                                 ) {
                                     Text("Update instead")
                                 }
@@ -504,18 +496,9 @@ private fun NearbyDuplicateReviewCard(
     }
 }
 
-internal fun encodeOsmSiteServices(services: Map<OsmSiteService, Boolean>): String =
-    services.entries.joinToString(",") { (service, yes) -> "${service.name}=$yes" }
-
-/** The answers [encodeOsmSiteServices] wrote, or null when [raw] is not such a text. */
+/** The answers [encodeYesNoMap] wrote for [OsmSiteService], or null when [raw] is not such a text. */
 internal fun decodeOsmSiteServices(raw: String): Map<OsmSiteService, Boolean>? {
-    if (raw.isEmpty()) return emptyMap()
-    return raw.split(',').associate { entry ->
-        val parts = entry.split('=')
-        if (parts.size != 2) return null
-        val service = OsmSiteService.entries.firstOrNull { it.name == parts[0] } ?: return null
-        service to (parts[1].toBooleanStrictOrNull() ?: return null)
-    }
+    return decodeYesNoMap(raw, OsmSiteService.entries) { return null }
 }
 
 internal val OsmAddPlaceFormSaver: Saver<OsmAddPlaceFormState, Any> =
@@ -534,8 +517,8 @@ internal val OsmAddPlaceFormSaver: Saver<OsmAddPlaceFormState, Any> =
                 form.details.vegan?.name,
                 form.details.vegetarian?.name,
                 form.details.surveyed,
-                encodeOsmPayments(form.details.payments),
-                encodeOsmSiteServices(form.services),
+                encodeYesNoMap(form.details.payments),
+                encodeYesNoMap(form.services),
             )
         },
         restore = { saved ->

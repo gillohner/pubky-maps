@@ -59,6 +59,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.DeparturesApi
+import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.map.DepartureRunDirectionsSyncEffect
 import to.pubky.maps.map.DepartureRunMapBridge
@@ -1140,6 +1141,107 @@ class DeparturesRunUiTest {
         }
         val time = compose.onNodeWithText("00:11", substring = true, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertTrue("00:11 (${time.bottom}) is above its stop (${name.boundsInRoot.top})", time.bottom <= name.boundsInRoot.top + 0.5f)
+    }
+
+    @Test
+    @Config(qualifiers = "w280dp-h640dp-notnight-mdpi")
+    fun narrowLargeFontDepartureRunKeepsStopCountAndBreaksHostCreditOnlyAfterDot() {
+        val baseRun = sampleRun()
+        val stops =
+            (0 until 18).map { idx ->
+                TransitStopPoint(
+                    "Stop $idx",
+                    GeoPoint(47.37 + idx * 0.001, 8.54),
+                    time = Instant.fromEpochSeconds(1_795_608_000L + idx * 60L),
+                    scheduledTime = Instant.fromEpochSeconds(1_795_608_000L + idx * 60L),
+                )
+            }
+        val manyStopRun =
+            baseRun.copy(
+                leg =
+                    baseRun.leg.copy(
+                        agencyName = "Verkehrsbetriebe Zürich",
+                        from = stops.first(),
+                        to = stops.last(),
+                        intermediateStops = stops.subList(1, stops.lastIndex),
+                    ),
+                hostBoard =
+                    baseRun.hostBoard.copy(
+                        credit = ServerDefaults.opendataChTimetable,
+                    ),
+                tripId = null,
+            )
+        val actions =
+            PlacePageActions(
+                onClose = {},
+                onShare = null,
+                openIn = emptyList(),
+                onOpenIn = {},
+                onOpenLink = {},
+                onLoadMorePosts = {},
+                departureRun =
+                    DepartureRunUi(run = manyStopRun, onBack = {}, onFocusStop = {}, onOpenStopPlace = { _, _ -> }, onOpenLink = {}),
+            )
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                PubkyMapsTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        PlaceSheet(
+                            damPage,
+                            context,
+                            actions,
+                            SheetStop.Full,
+                            {},
+                            frame = SheetFrame(topSpace = 0.dp, bottomInset = 0.dp, opensAtOnce = true),
+                            modifier = Modifier.align(Alignment.BottomCenter).height(640.dp),
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        val summaryNode = compose.onNodeWithText("18\u00A0stops", substring = true, useUnmergedTree = true)
+        summaryNode.assertExists()
+        val summaryLayouts = mutableListOf<TextLayoutResult>()
+        summaryNode
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(summaryLayouts)
+        val summaryLayout = summaryLayouts.single()
+        val summaryText = summaryLayout.layoutInput.text.text
+        for (line in 0 until summaryLayout.lineCount - 1) {
+            val end = summaryLayout.getLineEnd(line)
+            assertFalse(
+                "Summary line breaks before dot or between count and unit: '$summaryText'",
+                summaryText.getOrNull(end) == '·' ||
+                    (end in 1 until summaryText.length && summaryText[end - 1].isDigit() && summaryText[end].isWhitespace()),
+            )
+        }
+
+        val creditNode = compose.onNodeWithText("Timetable: opentransportdata.swiss", useUnmergedTree = true)
+        creditNode.performScrollTo()
+        val creditLayouts = mutableListOf<TextLayoutResult>()
+        creditNode
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(creditLayouts)
+        val creditLayout = creditLayouts.single()
+        assertTrue("Host credit should wrap across lines at 280 dp 200 % font", creditLayout.lineCount >= 2)
+        val creditShown = creditLayout.layoutInput.text.text
+        for (line in 0 until creditLayout.lineCount - 1) {
+            val end = creditLayout.getLineEnd(line)
+            if (end <= 0 || end >= creditShown.length) continue
+            val before = creditShown[end - 1]
+            val after = creditShown[end]
+            assertFalse(
+                "Host credit broke mid-word across line $line: '${creditShown.substring(0, end)}' / '${creditShown.substring(end)}'",
+                before.isLetter() && after.isLetter(),
+            )
+        }
     }
 
     private fun assertNoTextEllipsis(text: String) {

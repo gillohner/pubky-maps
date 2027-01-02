@@ -221,6 +221,8 @@ class ChargerAndFuelScreenshotTest {
                     address = "Spandauer Damm 10, 14059 Berlin",
                     category = "Charging station",
                     facts = mapOf("amenity" to "charging_station", "operator" to "Berliner Stadtwerke"),
+                    // Read from a source that asks for plugs, so no socket tag means "Plug not known".
+                    askedPlugs = true,
                 ),
             loading = emptySet(),
         )
