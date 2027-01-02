@@ -1170,6 +1170,29 @@ expect(
     f"scroll_to missed row coasting above top bar: rc={rc} out={out_s!r} swipes={swipes} err={err_s!r}",
 )
 
+# If the row stays in view [280, limit) and keeps moving past 5 checks, scroll_to keeps waiting instead of swiping.
+ROW_MOVING = [
+    ui_hierarchy(ui_node("What is stored online", f"[42,{y}][500,{y + 100}]"))
+    for y in (1400, 1300, 1200, 1100, 1000, 900, 800, 800)
+]
+rc, out_s, err_s, _, swipes, _ = run_smoke_ui(
+    ROW_MOVING, 'xy=$(scroll_to "What is stored online"); echo "$xy"'
+)
+expect(
+    rc == 0 and out_s == "271 850" and swipes == [],
+    f"scroll_to swiped a visible moving row: rc={rc} out={out_s!r} swipes={swipes} err={err_s!r}",
+)
+
+# If the row disappears below y >= 800 while settling, scroll_to still swipes up to bring it back.
+EMPTY_SCREEN = ui_hierarchy()
+rc, out_s, err_s, _, swipes, _ = run_smoke_ui(
+    [ROW_MID, EMPTY_SCREEN, ROW_MID, ROW_MID], 'xy=$(scroll_to "What is stored online"); echo "$xy"'
+)
+expect(
+    rc == 0 and out_s == "271 1450" and swipes == ["shell input swipe 540 1800 540 1000 600"],
+    f"scroll_to failed to swipe up after row disappeared at y>=800: rc={rc} out={out_s!r} swipes={swipes} err={err_s!r}",
+)
+
 # open_settings waits for Settings bounds to settle after You opens (sliding in via NavHost) before tapping it.
 MAP_YOU = ui_hierarchy(ui_node("You", "[900,100][1000,200]", desc=True))
 YOU_SLIDING = ui_hierarchy(ui_node("Settings", "[960,120][1088,248]", desc=True))

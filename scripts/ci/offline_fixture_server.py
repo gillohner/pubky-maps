@@ -18,7 +18,6 @@ requests were open at once, an Overpass query).
 
 Usage: offline_fixture_server.py <port> <request log>
 """
-import contextlib
 import json
 import math
 import re
@@ -166,6 +165,8 @@ def overpass_answer(query: str) -> bytes:
     OSM tags), and the line its `make end; out;` gives."""
     columns = re.search(r"\[out:csv\(([^;]*);", query).group(1).split(",")
     south, west, north, east = map(float, re.search(r"\[bbox:([^\]]*)\]", query).group(1).split(","))
+    if not all(math.isfinite(v) for v in (south, west, north, east)):
+        raise ValueError("non-finite bbox")
     (west_x, north_y), (east_x, south_y) = tile_of(north, west), tile_of(south, east)
     rows = []
     for x in range(west_x, east_x + 1):
@@ -224,6 +225,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", cache or f"max-age={max_age}")
+            if self.close_connection:
+                self.send_header("Connection", "close")
             self.end_headers()
             if body:
                 self.wfile.write(body)
@@ -279,14 +282,40 @@ class Handler(BaseHTTPRequestHandler):
             self.send(404, b"", "text/plain")
 
     def do_POST(self):  # noqa: N802 (http.server's name)
-        length = 0
-        with contextlib.suppress(ValueError):
-            length = max(0, int(self.headers.get("Content-Length") or 0))
-        body = self.rfile.read(length).decode() if length else ""
+        if self.headers.get_all("Transfer-Encoding"):
+            self.close_connection = True
+            self.send(400, b"", "text/plain", cache="no-store")
+            return
+        cl_values = self.headers.get_all("Content-Length") or []
+        if not cl_values:
+            self.close_connection = True
+            self.send(411, b"", "text/plain", cache="no-store")
+            return
+        raw_length = cl_values[0].strip()
+        if len(cl_values) != 1 or not raw_length.isascii() or not raw_length.isdigit():
+            self.close_connection = True
+            self.send(400, b"", "text/plain", cache="no-store")
+            return
+        length = int(raw_length)
+        raw_body = self.rfile.read(length) if length else b""
+        if len(raw_body) != length:
+            self.close_connection = True
+            return
+        try:
+            body = raw_body.decode("utf-8")
+        except UnicodeDecodeError:
+            self.close_connection = True
+            self.send(400, b"", "text/plain", cache="no-store")
+            return
         if self.path == "/overpass":
             query = urllib.parse.parse_qs(body).get("data", [""])[0]
+            try:
+                answer = overpass_answer(query)
+            except (AttributeError, ValueError):
+                self.send(400, b"", "text/plain", cache="no-store")
+                return
             self.log_line({"query": query})
-            self.send(200, overpass_answer(query), "text/csv", max_age=0)
+            self.send(200, answer, "text/csv", max_age=0)
         else:
             self.log_line({})
             self.send(404, b"", "text/plain")
