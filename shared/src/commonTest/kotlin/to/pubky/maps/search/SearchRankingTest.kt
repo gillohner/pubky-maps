@@ -1498,6 +1498,8 @@ class SearchRankingTest {
 
         val lpgMixOsm = OsmId(OsmType.Node, 9805)
         val nonLpgMixOsm = OsmId(OsmType.Node, 9806)
+        val mixedLpgOsm = OsmId(OsmType.Node, 9807)
+        val blankLpgOsm = OsmId(OsmType.Node, 9808)
         val lpgCategory = assertNotNull(searchCategoryOf("LPG"))
         val lpgRanked =
             SearchRanking.rankWithMeta(
@@ -1506,6 +1508,9 @@ class SearchRankingTest {
                 photon =
                     listOf(
                         photonPlace(9806, "Tokyo Autowaschanlage", 52.521, 13.406, 0, key = "amenity", value = "fuel;car_wash"),
+                        // A `no` in the list wins over its `yes`; a value of only `;` stays out as before.
+                        photonPlace(9807, "Nairobi Gas & Go", 52.523, 13.408, 1, key = "amenity", value = "fuel"),
+                        photonPlace(9808, "Dubai Fuel Corner", 52.524, 13.409, 2, key = "amenity", value = "fuel"),
                     ),
                 pinakes =
                     listOf(
@@ -1525,6 +1530,8 @@ class SearchRankingTest {
                     mapOf(
                         lpgMixOsm to mapOf("amenity" to "fuel;car_wash", "fuel:lpg" to "yes;only"),
                         nonLpgMixOsm to mapOf("amenity" to "fuel;car_wash"),
+                        mixedLpgOsm to mapOf("amenity" to "fuel", "fuel:lpg" to "yes;no"),
+                        blankLpgOsm to mapOf("amenity" to "fuel", "fuel:lpg" to " ; "),
                     ),
             )
         assertEquals(listOf("ENEOS LPG & Wash"), lpgRanked.results.map { it.place.title })

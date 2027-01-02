@@ -315,7 +315,8 @@ restaurant); Overpass and downloaded areas find only a place whose tag is that v
   motorhome access, power supply, fresh/drinking water, dump station, max length, max height (not on
   the row of a car park or petrol station that says nothing else for motorhomes), season and fee
   into search result rows and opened place pages. Searching for `LPG` (`autogas`, `GPL`, `GLP`)
-  narrows `amenity=fuel` queries in Overpass and offline regions/areas by `fuel:lpg=yes|only`,
+  narrows `amenity=fuel` queries in Overpass and offline regions/areas by `fuel:lpg=yes|only`
+  (a station whose list also says `no`, such as `yes;no`, is not an LPG station),
   skips asking Pinakes for all petrol stations by category, hides base-map tile fuel badges that
   lack LPG tags, and reports `"Your offline maps don't say who sells LPG"` when offline maps lack
   kept `fuel:lpg` details.
@@ -324,8 +325,8 @@ restaurant); Overpass and downloaded areas find only a place whose tag is that v
   campsites (except `access=private|no`, `motorhome=no`, `caravans=no` or `caravan=no`; a campsite
   that says nothing stays in), and car parks that allow motorhomes to park (`motorhome=yes` or
   `designated`, except `access=private|no|customers`, `overnight=no` or `camping=no`; a car park
-  that says nothing about motorhomes is left out from every source including Pinakes and active
-  `#tag` filters, and offline a region or area
+  whose `motorhome` list also says `no`, such as `yes;no`, or that says nothing about motorhomes
+  is left out from every source including Pinakes and active `#tag` filters, and offline a region or area
   lists a car park only when its kept details carry that tag). List rows and search pins draw
   each place's own kind icon (motorhome site, campsite or parking, also when `tourism` or
   `amenity` is a `;` list such as `caravan_site;camp_site`, where category labels take the first

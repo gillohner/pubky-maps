@@ -2154,10 +2154,18 @@ internal fun List<PhotonPlace>.photonAdmittedBy(
         filter { category.admits(it.osmKey, it.osmValue, it.osm?.let(keptFacts::get).orEmpty()) }
     }
 
+/**
+ * Whether [this] carries every fact of [requiredFacts]: the key with a value (an empty set asks only
+ * for one), one of the allowed values in its `;` list, and no `no` there unless `no` is allowed, so a
+ * mixed `motorhome=yes;no` or `fuel:lpg=yes;no` does not count as a yes.
+ */
 internal fun Map<String, String>.matchesRequiredFacts(requiredFacts: Map<String, Set<String>>): Boolean =
     requiredFacts.all { (key, allowed) ->
-        val raw = this[key] ?: return@all false
-        if (allowed.isEmpty()) return@all true
-        val factValues = raw.osmTagValues()
-        allowed.any { it.trim().lowercase() in factValues }
+        val factValues = osmTagValues(key)
+        if (factValues.isEmpty()) return@all false
+        val wanted = allowed.mapTo(mutableSetOf()) { it.trim().lowercase() }
+        if (wanted.isEmpty()) return@all true
+        (NO_VALUE !in factValues || NO_VALUE in wanted) && wanted.any { it in factValues }
     }
+
+private const val NO_VALUE = "no"
