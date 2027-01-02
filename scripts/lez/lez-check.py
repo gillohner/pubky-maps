@@ -1450,6 +1450,48 @@ class BuildLezTests(unittest.TestCase):
         self.assertTrue(by_id["es:99001-gap-and-weight-s2"].rule_note.startswith("12 t or more: "))
         self.assertNotIn("weight_min_inclusive", by_id["es:99001-gap-and-weight-s1#1"].flags)
 
+    def test_es_atlas_last_calendar_day_as_hasta_is_an_open_end(self) -> None:
+        ring = [[[-0.40, 39.45], [-0.35, 39.45], [-0.35, 39.50], [-0.40, 39.50], [-0.40, 39.45]]]
+        atlas = self._atlas_with(
+            [
+                {
+                    "id": "99005-open-end",
+                    "nombre": "ZBE Open End",
+                    "estado": "activa",
+                    "estadoSancion": "sanciona",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [
+                        {"acceso": "prohibido", "etiquetas": ["A"], "condicion": "siempre", "desde": "2026-01-01", "hasta": "9999-12-31"},
+                    ],
+                },
+                {
+                    "id": "99006-open-end-then-stricter",
+                    "nombre": "ZBE Open End Stricter",
+                    "estado": "activa",
+                    "estadoSancion": "sanciona",
+                    "geometria": {"type": "Polygon", "coordinates": ring},
+                    "reglas": [
+                        {"acceso": "prohibido", "etiquetas": ["A"], "condicion": "siempre", "desde": "2026-01-01", "hasta": "9999-12-31"},
+                        {"acceso": "prohibido", "etiquetas": ["B", "A"], "condicion": "siempre", "desde": "2027-06-01", "hasta": "9999-12-31T00:00:00"},
+                    ],
+                },
+            ]
+        )
+        # 9999-12-31 has no next day: it reads as "no end", never as a phase ending that day
+        es_zones, _ = build_lez.parse_es_atlas(atlas, "2026-12-31")
+        by_id = {z.zone_id: z for z in es_zones}
+        open_end = by_id["es:99005-open-end"]
+        self.assertEqual("", open_end.valid_to)
+        self.assertEqual(4, open_end.diesel_min_euro)
+        first = by_id["es:99006-open-end-then-stricter#1"]
+        second = by_id["es:99006-open-end-then-stricter#2"]
+        self.assertEqual("2027-05-31", first.valid_to)
+        self.assertEqual(4, first.diesel_min_euro)
+        self.assertEqual("2027-06-01", second.valid_from)
+        self.assertEqual("", second.valid_to)
+        self.assertEqual(6, second.diesel_min_euro)
+        self.assertNotIn("es:99006-open-end-then-stricter#3", by_id)
+
     def _atlas_with(self, zonas: list[dict]) -> dict:
         ring = [[[5.0, 40.0], [5.1, 40.0], [5.1, 40.1], [5.0, 40.1], [5.0, 40.0]]]
         return {

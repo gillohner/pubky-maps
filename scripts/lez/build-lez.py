@@ -1792,6 +1792,9 @@ def _format_atlas_horario(horario: dict | None) -> str:
     return out
 
 
+LAST_ISO_DATE = dt.date.max.isoformat()
+
+
 def _safe_iso_date(raw: object, *, zone_id: str = "", field_name: str = "") -> str:
     """Parses optional Atlas `desde`/`hasta` ISO dates and fails loudly on non-empty malformed values."""
     if raw is None:
@@ -1988,7 +1991,8 @@ def parse_es_atlas(
                     has_active_now = True
                 elif d1 > checked_date:
                     cutpoint_set.add(d1)
-                if d2 and d2 >= checked_date:
+                # The last calendar day (9999-12-31) has no next day: such a rule never ends.
+                if d2 and checked_date <= d2 < LAST_ISO_DATE:
                     next_day = (dt.date.fromisoformat(d2) + dt.timedelta(days=1)).isoformat()
                     cutpoint_set.add(next_day)
             if has_active_now:
