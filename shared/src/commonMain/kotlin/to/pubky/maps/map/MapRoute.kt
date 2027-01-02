@@ -813,21 +813,17 @@ fun MapRoute(
         )
 
     fun openTheme(theme: MapTheme) {
-        clearDepartureRunNavigation(ui, places?.departures)
-        search?.controller?.close()
-        links.onClosePlace()
-        tapped = null
-        ui.selectedEmissionZoneState.value = null
-        ui.tappedTransitRouteState.value = null
-        ui.tappedTransitRouteDetailsState.value = null
-        ui.focusedTransitVectorStopState.value = null
-        ui.transitRouteSheetStopState.value = null
-        ui.choosingEndState.value = null
-        ui.pickingMapEndState.value = null
-        ui.pickingSpotState.value = false
-        foraging.clearSelection()
-        ui.themeSheetStopState.value = SheetStop.Lowest
-        ui.activeThemeState.value = theme
+        openMapTheme(
+            theme = theme,
+            ui = ui,
+            departures = places?.departures,
+            search = search?.controller,
+            directions = directions,
+            onCloseTrack = tracks.onClose,
+            onCloseCollection = writes.collectionMap?.onClose,
+            onClosePlaceLink = links.onClosePlace,
+            clearForagingSelection = foraging.clearSelection,
+        )
     }
     val transitVector =
         rememberTransitVectorMapState(
@@ -1685,6 +1681,7 @@ private fun MapRouteSessionAndOverlays(
                 linkOpening = linkOpening,
                 mapDirections = mapDirections,
                 directionsUi = directionsUi,
+                held = held,
                 openTapped = openTapped,
                 openMapPlace = openMapPlace,
             ),
@@ -3770,10 +3767,13 @@ internal fun foragingIdleEffects(
     val overpassServers = remember(servers) { servers[Service.Overpass].map { it.url } }
     val photonServers = remember(servers) { servers[Service.Photon].map { it.url } }
     val activeRegionCell = foraging.activeCell ?: regionCellOverride
-    LaunchedEffect(foragingLayer, activeRegionCell, photonServers, online) {
-        val cell = activeRegionCell ?: return@LaunchedEffect
-        if (online) foragingLayer?.lookupRegion(cell, photonServers)
-    }
+    NatureThemeRegionLookupEffect(
+        foragingLayer = foragingLayer,
+        activeRegionCell = activeRegionCell,
+        photonServers = photonServers,
+        online = online,
+        layerHeld = layerHeld,
+    )
     if (foragingLayer != null && foraging.on) {
         OverpassLayerIdle(mapState, openMeteoServers, online, layerHeld, foragingLayer, foragingLayer::onCameraIdle)
     }

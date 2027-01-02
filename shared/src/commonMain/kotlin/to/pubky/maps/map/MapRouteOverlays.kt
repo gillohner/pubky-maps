@@ -1106,6 +1106,7 @@ internal class MapRouteSessionState(
     val linkOpening: Boolean,
     val mapDirections: MapDirectionsState,
     val directionsUi: DirectionsUi? = mapDirections.directionsUi,
+    val held: Boolean = false,
     val openTapped: (PlaceRef) -> Unit,
     val openMapPlace: (PlaceRef) -> Unit,
 )
@@ -1413,7 +1414,7 @@ internal fun MapRouteOverlaysAndScreen(
             open = activeTheme == MapTheme.Nature,
             usable = map.layerChoice.usable,
             zoomedOut = natureZoomedOut,
-            held = map.layerHeld.value,
+            held = session.held,
             centerCell = centerCell,
         )
     val pickedForagingCell =

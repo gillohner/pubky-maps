@@ -2,6 +2,7 @@ package to.pubky.maps.map
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -13,6 +14,7 @@ import org.maplibre.compose.camera.CameraUpdate
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapTheme
 import to.pubky.maps.config.Service
+import to.pubky.maps.place.DeparturesController
 import to.pubky.maps.place.ForagingCell
 import to.pubky.maps.place.ForagingFindArea
 import to.pubky.maps.place.ForagingForecast
@@ -20,6 +22,9 @@ import to.pubky.maps.place.ForagingForest
 import to.pubky.maps.place.ForagingLayer
 import to.pubky.maps.place.ForagingLayerState
 import to.pubky.maps.place.summarizeForests
+import to.pubky.maps.routing.DirectionsController
+import to.pubky.maps.search.SearchController
+import to.pubky.maps.ui.SheetStop
 import to.pubky.maps.ui.SystemBack
 
 /**
@@ -65,7 +70,7 @@ internal fun themePanelChoice(
  * connection, zoomed out, or the layer [held] for typed coordinates or a dropped pin (they never
  * leave the phone, not even as a cell).
  */
-internal fun natureRegionCell(
+fun natureRegionCell(
     open: Boolean,
     usable: Boolean,
     zoomedOut: Boolean,
@@ -89,7 +94,7 @@ internal fun natureHasTappedItem(
  * Never while the forecast cannot show ([forecastVisible]) or the layer is [held]: then nothing
  * is asked.
  */
-internal fun natureForecastLoading(
+fun natureForecastLoading(
     forecastVisible: Boolean,
     held: Boolean,
     layer: ForagingLayerState?,
@@ -105,7 +110,78 @@ internal fun natureForecastLoading(
 internal fun natureAnswerWaitMs(layerLooking: Boolean): Long = if (layerLooking) NATURE_SETTLE_MS else NATURE_FIRST_ANSWER_MS
 
 internal const val NATURE_SETTLE_MS = 1_000L
-internal const val NATURE_FIRST_ANSWER_MS = 5_000L
+const val NATURE_FIRST_ANSWER_MS = 5_000L
+
+/**
+ * Whether Nature's wait ([natureAnswerWaitMs]) for [centerCell] has elapsed since the forecast
+ * became visible ([forecastVisible]) and not [held], so staying zoomed out, offline or held never
+ * expires the wait before the forecast can be asked for.
+ */
+@Composable
+fun rememberNatureForecastWaited(
+    centerCell: ForagingCell,
+    forecastVisible: Boolean,
+    held: Boolean,
+    layerLooking: Boolean,
+): Boolean {
+    var waited by remember(centerCell, forecastVisible, held) { mutableStateOf(false) }
+    LaunchedEffect(centerCell, forecastVisible, held, layerLooking) {
+        if (!forecastVisible || held) return@LaunchedEffect
+        delay(natureAnswerWaitMs(layerLooking))
+        waited = true
+    }
+    return waited
+}
+
+/**
+ * Opens [theme] on the map after closing any open search, directions, track, collection or place
+ * so the theme owns the map cleanly without immediately closing itself.
+ */
+fun openMapTheme(
+    theme: MapTheme,
+    ui: MapRouteUiState,
+    departures: DeparturesController?,
+    search: SearchController?,
+    directions: DirectionsController?,
+    onCloseTrack: () -> Unit,
+    onCloseCollection: (() -> Unit)?,
+    onClosePlaceLink: () -> Unit,
+    clearForagingSelection: () -> Unit,
+) {
+    clearDepartureRunNavigation(ui, departures)
+    search?.close()
+    directions?.close()
+    onCloseTrack()
+    onCloseCollection?.invoke()
+    onClosePlaceLink()
+    ui.tappedState.value = null
+    ui.selectedEmissionZoneState.value = null
+    ui.tappedTransitRouteState.value = null
+    ui.tappedTransitRouteDetailsState.value = null
+    ui.focusedTransitVectorStopState.value = null
+    ui.transitRouteSheetStopState.value = null
+    ui.choosingEndState.value = null
+    ui.pickingMapEndState.value = null
+    ui.pickingSpotState.value = false
+    clearForagingSelection()
+    ui.themeSheetStopState.value = SheetStop.Lowest
+    ui.activeThemeState.value = theme
+}
+
+/** Asks Photon for [activeRegionCell]'s local picking rules only while [online] and not [layerHeld]. */
+@Composable
+fun NatureThemeRegionLookupEffect(
+    foragingLayer: ForagingLayer?,
+    activeRegionCell: ForagingCell?,
+    photonServers: List<String>,
+    online: Boolean,
+    layerHeld: State<Boolean>,
+) {
+    LaunchedEffect(foragingLayer, activeRegionCell, photonServers, online, layerHeld.value) {
+        val cell = activeRegionCell ?: return@LaunchedEffect
+        if (online && !layerHeld.value) foragingLayer?.lookupRegion(cell, photonServers)
+    }
+}
 
 /** Closes an open theme ([themeOpen]) when something else takes the map ([themeClosesFor]); never as it opens. */
 @Composable
@@ -119,11 +195,15 @@ fun CloseThemeWhenMapTaken(
     searchOpen: Boolean,
     onClose: () -> Unit,
 ) {
+    val isThemeOpen by rememberUpdatedState(themeOpen)
     val close by rememberUpdatedState(onClose)
-    // Keyed on what takes the map, not on the theme: opening it from Search (which closes Search) never closes it.
-    LaunchedEffect(trackOpen, collectionOpen, directionsOpen, guiding, areaPickerOpen, searchOpen) {
-        if (themeOpen() && themeClosesFor(trackOpen, collectionOpen, directionsOpen, guiding, areaPickerOpen, searchOpen)) close()
-    }
+    // One effect per taker so a true -> false transition on one never closes the theme while another is clearing.
+    LaunchedEffect(trackOpen) { if (trackOpen && isThemeOpen()) close() }
+    LaunchedEffect(collectionOpen) { if (collectionOpen && isThemeOpen()) close() }
+    LaunchedEffect(directionsOpen) { if (directionsOpen && isThemeOpen()) close() }
+    LaunchedEffect(guiding) { if (guiding && isThemeOpen()) close() }
+    LaunchedEffect(areaPickerOpen) { if (areaPickerOpen && isThemeOpen()) close() }
+    LaunchedEffect(searchOpen) { if (searchOpen && isThemeOpen()) close() }
 }
 
 /** Back in an open theme: from a [tapped] cell, forest or find to the area forecast first, then out of the theme. */
@@ -194,15 +274,10 @@ internal fun rememberNatureThemeUi(
     )
     if (activeTheme != MapTheme.Nature) return null
     val usable = map.layerChoice.usable
-    val held = map.layerHeld.value
+    val held = session.held
     val forecastVisible = usable && !zoomedOut
     val layerLooking = foraging.layerState?.zoomedOut == false
-    // Reset in the same frame as the centre moves, so the old cell's wait never says "No forecast here" for the new one.
-    var waited by remember(centerCell) { mutableStateOf(false) }
-    LaunchedEffect(centerCell, layerLooking) {
-        delay(natureAnswerWaitMs(layerLooking))
-        waited = true
-    }
+    val waited = rememberNatureForecastWaited(centerCell, forecastVisible, held, layerLooking)
     val activeForecast =
         if (!forecastVisible) {
             null
