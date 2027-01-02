@@ -808,7 +808,7 @@ class BuildLezTests(unittest.TestCase):
                 mock.patch.object(build_lez, "fetch_overpass", side_effect=RuntimeError("Overpass 504")),
             ):
                 with self.assertRaisesRegex(RuntimeError, "Overpass 504"):
-                    build_lez.main(["--out", str(out_path)])
+                    build_lez.main(["--reference-lez", "none", "--out", str(out_path)])
             self.assertEqual(b"existing-valid-dataset", out_path.read_bytes())
 
     def test_bundled_berlin_and_world_cuts_keep_parallel_streets_inside(self) -> None:
@@ -1238,7 +1238,7 @@ class BuildLezTests(unittest.TestCase):
         build_lez.validate_built_zones(zones)
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaisesRegex(RuntimeError, "--motorways"):
-                build_lez.main(["--write-cuts", str(pathlib.Path(td) / "out.tsv")])
+                build_lez.main(["--reference-lez", "none", "--write-cuts", str(pathlib.Path(td) / "out.tsv")])
 
     def test_london_ulez_excludes_m25_and_keeps_m4_and_unproven_zones_uncut(self) -> None:
         ulez_rule = build_lez.excluded_motorways_rule_for("gb:london-ulez")
@@ -2181,6 +2181,8 @@ class BuildLezTests(unittest.TestCase):
             present = pathlib.Path(td) / "present.json"
             present.write_text("{}", encoding="utf-8")
             missing = pathlib.Path(td) / "missing.json"
+            motorways = pathlib.Path(td) / "motorways.json"
+            motorways.write_text('{"elements": [{"type": "way", "id": 1}]}', encoding="utf-8")
             bad_args = [
                 # A date that is no YYYY-MM-DD compares wrongly as a string: 2026/12/31 sorts after every ISO date.
                 (["--date", "2026/12/31"], "Invalid --date"),
@@ -2198,6 +2200,13 @@ class BuildLezTests(unittest.TestCase):
                 (["--reference-lez", "none", "--es-atlas", str(missing)], "--es-atlas"),
                 (["--reference-lez", "none", "--overpass", td], "--overpass"),
                 (["--reference-lez", "none", "--write-cuts", str(pathlib.Path(td) / "cuts.tsv"), "--motorways", str(missing)], "--motorways"),
+                # An output that can never be written: a folder, or a path below a file.
+                (["--reference-lez", "none", "--out", td], "--out is a folder"),
+                (["--reference-lez", "none", "--out", str(present / "out.tsv.gz")], "--out lies below a file"),
+                (["--reference-lez", "none", "--write-cuts", td, "--motorways", str(motorways)], "--write-cuts is a folder"),
+                (["--reference-lez", "none", "--write-cuts", str(present / "a" / "cuts.tsv"), "--motorways", str(motorways)], "--write-cuts lies below a file"),
+                # A cuts table that is a folder.
+                (["--reference-lez", "none", "--cuts", td], "Missing checked-in motorway cuts file"),
             ]
             for argv, message in bad_args:
                 with self.subTest(argv=argv):
@@ -2207,7 +2216,8 @@ class BuildLezTests(unittest.TestCase):
                         contextlib.redirect_stdout(io.StringIO()),
                         self.assertRaisesRegex(RuntimeError, re.escape(message)),
                     ):
-                        build_lez.main(argv + ["--out", str(pathlib.Path(td) / "out.tsv.gz")])
+                        # A test's own --out comes last and wins over this default one.
+                        build_lez.main(["--out", str(pathlib.Path(td) / "out.tsv.gz")] + argv)
 
             # A pipe or device still passes the check and reaches the first fetch, here the UBA page.
             with (

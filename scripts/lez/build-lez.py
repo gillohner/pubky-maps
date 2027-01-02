@@ -3471,6 +3471,18 @@ INPUT_FILE_OPTIONS = (
 )
 
 
+def _check_output_file(option: str, path: pathlib.Path) -> None:
+    """Refuses an output path that can never be written: a folder, or one below a file."""
+    flag = f"--{option.replace('_', '-')}"
+    if path.is_dir():
+        raise RuntimeError(f"{flag} is a folder, not a file: {path}")
+    for parent in path.parents:
+        if parent.exists():
+            if not parent.is_dir():
+                raise RuntimeError(f"{flag} lies below a file, not a folder: {path}")
+            return
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -3517,6 +3529,11 @@ def main(argv: list[str] | None = None) -> int:
         path = getattr(args, option)
         if path is not None and (not path.exists() or path.is_dir()):
             raise RuntimeError(f"Missing --{option.replace('_', '-')} file: {path}")
+    # --write-cuts writes the cuts table instead of the dataset, so --out is checked only when it is written.
+    if args.write_cuts:
+        _check_output_file("write_cuts", args.write_cuts)
+    else:
+        _check_output_file("out", args.out)
 
     source_hashes: dict[str, str] = {}
     if args.write_cuts:
@@ -3525,7 +3542,7 @@ def main(argv: list[str] | None = None) -> int:
         motorways_json = validate_overpass_response(json.loads(args.motorways.read_text("utf-8")))
         cuts_by_prefix = None
     else:
-        if not args.cuts.exists():
+        if not args.cuts.exists() or args.cuts.is_dir():
             raise RuntimeError(f"Missing checked-in motorway cuts file: {args.cuts}")
         cuts_by_prefix, source_hashes = parse_excluded_cuts_table(args.cuts.read_text("utf-8"))
 
