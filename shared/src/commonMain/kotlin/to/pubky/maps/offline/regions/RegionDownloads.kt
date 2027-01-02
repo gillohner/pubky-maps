@@ -174,8 +174,8 @@ sealed interface StartResult {
  * once, as trying again cannot help.
  *
  * A file is asked from each mirror first ([mirrors]: the manifest addresses of the server list, the
- * file beside each) and then at the manifest's own address; an address with another file (another
- * size) or none is skipped.
+ * file beside each, skipping another release of the same GitHub repository) and then at the
+ * manifest's own address; an address with another file (another size) or none is skipped.
  */
 class RegionDownloads(
     private val fileSystem: FileSystem,
@@ -754,7 +754,7 @@ class RegionDownloads(
         part: Path,
         doneBefore: Long,
     ) {
-        val all = (mirrors().mapNotNull { mirrorAddress(it, packFile.name) } + packFile.url).distinct()
+        val all = regionFileAddresses(mirrors(), packFile.url, packFile.name)
         // An address that sent a damaged file is asked only after the others.
         val addresses = all.filterNot { it in suspect } + all.filter { it in suspect }
         var last: FetchResult = FetchResult.Unavailable("No server has the file.", gone = true)
@@ -912,6 +912,63 @@ internal fun mirrorAddress(
     val path = listUrl.substringAfter("://", "")
     if (!secure || '/' !in path) return null
     return listUrl.substringBeforeLast('/') + "/" + name
+}
+
+/**
+ * Addresses to try for a region file ([fileUrl], named [fileName]): beside each mirror in [mirrors]
+ * first (skipping a mirror in another release of the same GitHub repository as [fileUrl], which
+ * cannot hold a carried release's asset), then [fileUrl] itself.
+ */
+internal fun regionFileAddresses(
+    mirrors: List<String>,
+    fileUrl: String,
+    fileName: String,
+): List<String> = (mirrors.mapNotNull { mirror -> mirrorAddressFor(mirror, fileUrl, fileName) } + fileUrl).distinct()
+
+private fun mirrorAddressFor(
+    listUrl: String,
+    fileUrl: String,
+    fileName: String,
+): String? {
+    val beside = mirrorAddress(listUrl, fileName) ?: return null
+    val listRelease = githubReleaseOf(listUrl)
+    val fileRelease = githubReleaseOf(fileUrl)
+    if (listRelease != null && fileRelease != null && listRelease.repo == fileRelease.repo && listRelease.release != fileRelease.release) {
+        return null
+    }
+    return beside
+}
+
+private data class GitHubRelease(
+    val repo: String,
+    val release: String,
+)
+
+private fun githubReleaseOf(url: String): GitHubRelease? {
+    if (!url.startsWith("https://", ignoreCase = true)) return null
+    val withoutQuery = url.substring("https://".length).substringBefore('?').substringBefore('#')
+    val segments = withoutQuery.split('/')
+    if (segments.size < 7 || !segments[0].equals("github.com", ignoreCase = true)) return null
+    val owner = segments[1]
+    val repo = segments[2]
+    if (owner.isEmpty() || repo.isEmpty() || segments[3] != "releases") return null
+    val release =
+        when {
+            segments.size == 7 && segments[4] == "latest" && segments[5] == "download" -> {
+                "latest"
+            }
+
+            segments[4] == "download" -> {
+                val tag = segments.subList(5, segments.size - 1).joinToString("/")
+                if (tag.isEmpty()) return null
+                "tag:$tag"
+            }
+
+            else -> {
+                return null
+            }
+        }
+    return GitHubRelease(repo = "${owner.lowercase()}/${repo.lowercase()}", release = release)
 }
 
 private fun RegionPack.withFile(file: PackFile): RegionPack = copy(files = files.filterNot { it.kind == file.kind } + file)

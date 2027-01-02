@@ -1005,6 +1005,51 @@ class RegionDownloadsTest {
     }
 
     @Test
+    fun regionFileAddressesSkipsOtherGitHubReleasesInTheSameRepoOnly() {
+        val europeFile = "https://github.com/gillohner/pubky-maps-regions/releases/download/2026-12-27-europe/ch.pmtiles"
+        val latestList = "https://github.com/gillohner/pubky-maps-regions/releases/latest/download/regions.json"
+        val naList = "https://github.com/gillohner/pubky-maps-regions/releases/download/2027-01-03-north-america/regions.json"
+        val sameTagList = "https://github.com/gillohner/pubky-maps-regions/releases/download/2026-12-27-europe/regions.json"
+        val forkLatestList = "https://github.com/someone/pubky-maps-regions/releases/latest/download/regions.json"
+        val customMirror = "https://mirror.example/maps/regions.json"
+
+        // Same GitHub repo, different release (latest or another tag): go straight to the file's URL.
+        assertEquals(listOf(europeFile), regionFileAddresses(listOf(latestList), europeFile, "ch.pmtiles"))
+        assertEquals(listOf(europeFile), regionFileAddresses(listOf(naList), europeFile, "ch.pmtiles"))
+        // Case-insensitive host/owner/repo still matches the same GitHub repository.
+        assertEquals(
+            listOf(europeFile),
+            regionFileAddresses(
+                listOf("https://GitHub.com/GilLohner/Pubky-Maps-Regions/releases/latest/download/regions.json"),
+                europeFile,
+                "ch.pmtiles",
+            ),
+        )
+        // Same release tag (or both releases/latest): collapsed to the single URL.
+        assertEquals(listOf(europeFile), regionFileAddresses(listOf(sameTagList), europeFile, "ch.pmtiles"))
+        val latestFile = "https://github.com/gillohner/pubky-maps-regions/releases/latest/download/ch.pmtiles"
+        assertEquals(listOf(latestFile), regionFileAddresses(listOf(latestList), latestFile, "ch.pmtiles"))
+        // A different GitHub repo or a custom mirror is still tried first.
+        assertEquals(
+            listOf(
+                "https://github.com/someone/pubky-maps-regions/releases/latest/download/ch.pmtiles",
+                "https://mirror.example/maps/ch.pmtiles",
+                europeFile,
+            ),
+            regionFileAddresses(listOf(forkLatestList, latestList, customMirror), europeFile, "ch.pmtiles"),
+        )
+        // A tag containing a slash and a malformed GitHub releases path without a tag.
+        val slashTagFile = "https://github.com/gillohner/pubky-maps-regions/releases/download/v1/2026/ch.pmtiles"
+        val otherSlashList = "https://github.com/gillohner/pubky-maps-regions/releases/download/v1/2027/regions.json"
+        val noTagList = "https://github.com/gillohner/pubky-maps-regions/releases/download/regions.json"
+        assertEquals(listOf(slashTagFile), regionFileAddresses(listOf(otherSlashList), slashTagFile, "ch.pmtiles"))
+        assertEquals(
+            listOf("https://github.com/gillohner/pubky-maps-regions/releases/download/ch.pmtiles", slashTagFile),
+            regionFileAddresses(listOf(noTagList), slashTagFile, "ch.pmtiles"),
+        )
+    }
+
+    @Test
     fun aDownloadCountsTheRoomOthersWaitFor() =
         runTest(StandardTestDispatcher()) {
             network.value = NetworkKind.None

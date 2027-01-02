@@ -136,7 +136,8 @@ the search bar names the smallest region around the map's centre (the list's bou
   naming both sizes when the phone has no room (in place of any other snackbar).
 - A sheet raised over the chip covers it, and TalkBack does not reach it there.
 - The boundaries file is downloaded with the list (on any network, 0.6 MB for Europe), asked for
-  beside each address of the Offline regions list first, then at the list's own address, checked by
+  beside each address of the Offline regions list first (skipping another release of the same
+  GitHub repository), then at the list's own address, checked by
   its SHA-256 and kept beside the regions. A failure is tried again after 30 s, the wait doubling up
   to 10 minutes, six tries in all; the network's return, a new list or opening Offline maps tries
   again after that.
@@ -200,7 +201,8 @@ region's name ("Download Zürich", "Pause the download of Zürich").
 - A row's month is that of the region's OpenStreetMap data, which the list names for each region
   (Geofabrik makes each region's extract on its own day).
 - One region downloads at a time; the others wait their turn.
-- Each file is asked for beside each https address of the server list first (a mirror), then at the
+- Each file is asked for beside each https address of the server list first (a mirror, skipping
+  another release of the same GitHub repository), then at the
   address the list names. A server whose file has another size is passed over, and one that sent a
   damaged file is asked last.
 - A download that stops (a pause, a lost connection, the app closed, the phone restarted) goes on

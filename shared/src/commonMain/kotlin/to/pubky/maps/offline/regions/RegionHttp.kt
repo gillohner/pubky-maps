@@ -186,7 +186,7 @@ class HttpRegionRangeFetch(
         require(length > 0 && offset >= 0 && offset <= file.size - length) {
             "Invalid range $offset..${offset + length - 1} for ${file.name} (${file.size})"
         }
-        val base = (mirrors.mapNotNull { mirrorAddress(it, file.name) } + file.url).distinct()
+        val base = regionFileAddresses(mirrors, file.url, file.name)
         val candidates =
             lock.withLock {
                 val rejected = rejectedBySha[file.sha256].orEmpty()
