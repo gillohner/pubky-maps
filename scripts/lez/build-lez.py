@@ -2056,7 +2056,9 @@ def parse_es_atlas(
                     # 12 toneladas o más" for `mmaMinimaKg: 12000`.
                     flags.add("weight_min_inclusive")
                     rule_note = f"{weight_min:g} t or more: {rule_note}"
-                if sancion == "aviso" and "unknown" not in flags:
+                if sancion == "aviso":
+                    # Warnings only, no fines: never a ban. Also on a record that says Check (`unknown`),
+                    # as the app reads a set DGT label before `unknown` in ECO zones.
                     flags.add("permit_non_compliant")
                     rule_note += " (warning phase)"
 

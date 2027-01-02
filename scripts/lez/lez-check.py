@@ -1341,6 +1341,50 @@ class BuildLezTests(unittest.TestCase):
         self.assertEqual("PT", build_lez._infer_country(38.72, -9.14, {"name": "Zona 1"}))
         self.assertEqual("ES", build_lez._infer_country(28.13, -15.44, {"name": "Alcarabaneras"}))
 
+    def test_es_atlas_warning_phase_never_bans_also_when_a_phase_says_check(self) -> None:
+        # Cadiz (estadoSancion `aviso`): a C phase, then an ECO phase that gives `unknown`. Both carry
+        # the warning phase, so the app never reads a set DGT label as a ban there; a fining zone
+        # with the same ECO rule keeps `unknown` alone.
+        def zone(zid: str, sancion: str, reglas: list[dict], x: float) -> dict:
+            box = [[[x, 36.5], [x + 0.05, 36.5], [x + 0.05, 36.55], [x, 36.55], [x, 36.5]]]
+            return {
+                "id": zid,
+                "nombre": f"ZBE {zid}",
+                "estado": "activa",
+                "estadoSancion": sancion,
+                "geometria": {"type": "Polygon", "coordinates": box},
+                "reglas": reglas,
+            }
+
+        cadiz_rules = [
+            {"acceso": "prohibido", "etiquetas": ["B", "A"], "condicion": "siempre", "desde": "2026-05-27"},
+            {"acceso": "prohibido", "etiquetas": ["C", "B", "A"], "condicion": "siempre", "desde": "2027-05-27"},
+        ]
+        authorized_only = [{"acceso": "solo_autorizados", "condicion": "siempre", "desde": "2026-01-04"}]
+        eco_rule = [{"acceso": "prohibido", "etiquetas": ["C", "B", "A"], "condicion": "siempre", "desde": "2023-02-18"}]
+        filler = [
+            zone(f"99999-filler-{i}", "solo_episodios", [{"acceso": "prohibido", "condicion": "episodio_contaminacion"}], float(i))
+            for i in range(18)
+        ]
+        atlas = {
+            "zonas": [
+                zone("11012-cadiz", "aviso", cadiz_rules, -6.3),
+                zone("11020-jerez", "aviso", authorized_only, -6.2),
+                zone("14021-cordoba", "sanciona", eco_rule, -4.8),
+            ]
+            + filler
+        }
+        by_id = {z.zone_id: z for z in build_lez.parse_es_atlas(atlas, "2026-12-31")[0]}
+        c_phase, eco_phase = by_id["es:11012-cadiz#1"], by_id["es:11012-cadiz#2"]
+        self.assertEqual(("es_dgt:C", {"permit_non_compliant"}), (c_phase.sticker, c_phase.flags))
+        self.assertEqual(("es_dgt:ECO", {"permit_non_compliant", "unknown"}), (eco_phase.sticker, eco_phase.flags))
+        self.assertEqual("2027-05-27", eco_phase.valid_from)
+        self.assertEqual("DGT ECO or 0 label required (warning phase)", eco_phase.rule_note)
+        self.assertEqual({"permit_non_compliant", "unknown"}, by_id["es:11020-jerez"].flags)
+        self.assertTrue(by_id["es:11020-jerez"].rule_note.endswith("(warning phase)"))
+        self.assertEqual({"unknown"}, by_id["es:14021-cordoba"].flags)
+        self.assertNotIn("warning phase", by_id["es:14021-cordoba"].rule_note)
+
     def test_es_atlas_hasta_cutpoints_gaps_and_weight_scopes(self) -> None:
         ring = [[[-3.75, 40.38], [-3.65, 40.38], [-3.65, 40.45], [-3.75, 40.45], [-3.75, 40.38]]]
         atlas = {

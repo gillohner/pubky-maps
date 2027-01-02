@@ -204,8 +204,10 @@ sheet moves to the route's stop and height. TalkBack announces it as "Directions
     a ban. Spanish zones go by the Spanish DGT label set in **My vehicle**, also for a car with a
     plug: an explicit `None` label is blocked (`DGT label needed`, or `Check` when a zone allows
     local permits or public garage parking, including `es_dgt:ECO` zones whose `C`/`B` rules fall
-    back to `Check`), in 0-only zones (Sóller) any lower set label is blocked, in ECO zones `C` or
-    `B` shows `Check`, in `C`/`B` zones a lower set label shows `Check`, and with no DGT label set an
+    back to `Check`, or when Atlas ZBE says the zone is in its warning phase, with warnings and no
+    fines, such as Cádiz and Cuenca), in 0-only zones (Sóller) any lower set label is blocked, in ECO
+    zones `C` or `B` shows `Check`, in `C`/`B` zones a lower set label other than `None` shows
+    `Check`, and with no DGT label set an
     electric or hydrogen vehicle enters while any other shows a `Check` in 0-only and ECO zones (in
     a 0-only zone `Check <zone> — DGT 0 label required`).
     A Spanish weight minimum counts itself (`12 t or more`), Spanish rules of one zone with different

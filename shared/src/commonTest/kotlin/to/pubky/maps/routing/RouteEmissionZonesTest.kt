@@ -20,6 +20,7 @@ import to.pubky.maps.search.registerTestSearchAssets
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -2212,6 +2213,35 @@ class RouteEmissionZonesTest {
             torremolinosTransition.isNotEmpty() &&
                 torremolinosTransition.all { it.severity == EmissionZoneSeverity.Check && "check rules for this drive" in it.line },
             "got=$torremolinosTransition",
+        )
+
+        // Cádiz and Barrio Obrero are in Atlas ZBE's warning phase (warnings, no fines): an explicit None
+        // is a Check there, never a ban, so no automatic detour starts. Cádiz's ECO phase from
+        // 2027-05-27 says `unknown` too; the build carries the warning phase on it as well.
+        val toCadiz = routeOf(GeoPoint(36.56, -6.25), GeoPoint(36.5326, -6.2958))
+        val cadizEcoPhase = bundledZones.first { it.id == "es:11012-zbe-cadiz#2" }
+        val toBarrioObrero = routeOf(GeoPoint(37.22, -6.90), GeoPoint(37.2552, -6.9386))
+        val barrioObrero = bundledZones.first { it.id == "es:21041-zbe-barrio-obrero" }
+        val cadizEcoDay = LocalDateTime(2027, 5, 28, 10, 0)
+        for (vehicle in listOf(petrolEuro6, pluginHybrid)) {
+            val noneProfile = vehicle.copy(spanishDgtLabel = SpanishDgtLabel.None)
+            for ((route, zone) in listOf(toCadiz to cadizEcoPhase, toBarrioObrero to barrioObrero)) {
+                val warns = evaluateRouteEmissionZones(route, noneProfile, bundledZones) { cadizEcoDay }
+                val zoneWarns = warns.filter { w -> w.details.any { it.zone.id == zone.id } }
+                assertEquals(listOf(EmissionZoneSeverity.Check), zoneWarns.map { it.severity }, "zone=${zone.id} got=$warns")
+                assertTrue("(warning phase)" in zoneWarns.single().details.single().ruleText, "got=$zoneWarns")
+                assertFalse(routeHasBlockedEmissionZone(warns), "zone=${zone.id} got=$warns")
+                assertEquals(
+                    EmissionZoneMapCompliance.CheckOrNote,
+                    evaluateMapEmissionZone(zone, noneProfile) { cadizEcoDay }?.compliance,
+                    "zone=${zone.id} vehicle=$noneProfile",
+                )
+            }
+        }
+        // Córdoba fines (no warning phase): None stays Blocked on that day too.
+        assertEquals(
+            EmissionZoneMapCompliance.Blocked,
+            evaluateMapEmissionZone(cordobaZone, petrolEuro6.copy(spanishDgtLabel = SpanishDgtLabel.None)) { cadizEcoDay }?.compliance,
         )
 
         // Manlleu (weight_min_inclusive 12.0 t, es_dgt:ECO + unknown): blocks explicit None at 12.0 t, skips at 11.9 t.

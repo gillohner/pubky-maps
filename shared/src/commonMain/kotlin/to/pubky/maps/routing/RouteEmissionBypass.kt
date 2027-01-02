@@ -24,7 +24,7 @@ internal const val MAX_EMISSION_BYPASS_AUTO_RATIO = 1.5
 internal fun VehicleProfile.canBeBlockedByEmissionZone(): Boolean =
     (
         !isElectricOrHydrogen() &&
-            (emissionClass != null || isDiesel() || isPetrol() || isGas())
+            (emissionClass != null || ((isDiesel() || isPetrol() || isGas()) && spanishDgtLabel != SpanishDgtLabel.Zero))
     ) ||
         (spanishDgtLabel != null && spanishDgtLabel != SpanishDgtLabel.Zero) ||
         (

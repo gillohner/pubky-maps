@@ -650,8 +650,9 @@ private fun evaluateSingleZoneHit(
     }
     // A label set in My vehicle decides before the engine: a car with a plug and the C label is not
     // waved through an ECO zone, and an explicit None label blocks even on unknown-flagged ECO
-    // zones without a local permit/parking path. Without a label, an electric or hydrogen car enters.
-    if (zone.sticker == "es_dgt:ECO") {
+    // zones without a local permit/parking path or a warning phase. Without a label, an electric or
+    // hydrogen car enters.
+    if (zone.country == "ES" && zone.sticker == "es_dgt:ECO") {
         dgtEcoLabelOutcome(hit, vehicle, shortName, hoursEval)?.let { return it }
     }
     if (zone.country == "ES" && zone.sticker == "es_dgt:0" && !zone.unknownRule && !zone.zeroEmissionOnly) {
@@ -810,7 +811,8 @@ private fun evaluateSingleZoneHit(
 /**
  * A Spanish zone requiring DGT ECO or 0: a label set in My vehicle decides before the engine, also
  * for a car with a plug (and an explicit [SpanishDgtLabel.None] blocks even when `unknown` is set,
- * unless the zone notes a local permit or public garage parking exception). Without a label, a
+ * unless the zone notes a local permit or public garage parking exception or is in its warning
+ * phase: the build marks both with `permit_non_compliant`). Without a label, a
  * battery or hydrogen car enters (it holds the 0 label), and any other vehicle shows a Check on
  * full-rules zones (while `unknown` ECO zones fall back to the generic `unknownRule` Check).
  */
