@@ -94,8 +94,11 @@ With an empty field the page shows, in this order:
   Petrol 95, LPG, AdBlue"),
   and its address (repeating price, power, fresh water or dump labels is omitted when shown above). A place people referenced on Pubky has a small teal mark at the row's end, the
   badge such a place has on the map; TalkBack says "On Pubky". Fuel prices, EV/motorhome details,
-  and facts wrap in full; a name takes up to two lines, and an address takes up to two lines (four
-  from 130 % font), so at Android's largest font a row still shows its details and its town whole.
+  and facts wrap in full (`factsLine`, `keepFactSeparators`, `unbrokenFact` and `keepUnitSpaces`
+  in `ui/FactsLine.kt` keep each dot at the end of its line and each number with its unit on
+  results, recent searches and Overnight cards); a name takes up to two lines, and an address takes
+  up to two lines (four from 130 % font), so at Android's largest font a row still shows its
+  details and its town whole.
 - The facts line says whether a place is open, and when that changes, when its OpenStreetMap element
   has opening hours kept by an [offline area](offline.md#place-details-without-a-connection):
   "Open · Closes 18:00" in green, "Closed · Opens Thu 10:00" in red.
@@ -206,7 +209,14 @@ keyboard focus moves to scrolls in clear of the fade, in both rows.
 ### Search this area
 
 Move the map with results open and **Search this area** shows under the bar, as the map's notice
-chip ([Map](map.md#notices)). Its tap asks again for the new view and leaves the map where you put it.
+chip ([Map](map.md#notices)). Its tap asks again for the new view and leaves the map where you put it;
+for a kind of place (including the Overnight view), cards, rows and pins stay limited to places in
+the area searched even while slower sources still answer or when none are there, dropping any
+Overnight focus outside it while keeping one inside, and the map never moves on its own (including
+when toggling filters or closing **Add a spot**). In the Overnight view, an empty area shows one
+card **"No places to stay in this area"**, with **`"Show nearest: <name>, <distance>"`**
+(name alone when location is unknown) when a nearby spot elsewhere is known; only tapping that
+button moves the map.
 It takes the place of a lower notice (a missing service, an update), waits under the download chip,
 and shows 8 dp under "The map could not load". With the results sheet raised to full height the chip
 is under it, and TalkBack skips it there.
@@ -317,8 +327,10 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   lists a car park only when its kept details carry that tag). List rows and search pins draw
   each place's own kind icon (motorhome site, campsite or parking, also when `tourism` or
   `amenity` is a `;` list such as `caravan_site;camp_site`, where category labels take the first
-  tag, **No campsites** excludes any site carrying `camp_site`, and the Motorhomes map layer
-  prioritizes caravan sites over campsites), show price or `"Free"` and
+  tag, **No campsites** excludes any site carrying `camp_site`, client-side category matching, tag
+  admission rules (including Pinakes admission and `;`-delimited fact values) and Overpass CSV
+  parsing evaluate every value in the list while Overpass, offline and map-tile tag queries ask for
+  exact single tag values, and the Motorhomes map layer prioritizes caravan sites over campsites), show price or `"Free"` and
   small power, water and dump icons on the first line where known (short prices inline, long tariffs
   shown as `"Paid"` while the full text stays on the place page), and hide overnight/camping
   sites whose OpenStreetMap `maxlength` is shorter than the length in **Settings → My vehicle**, or
@@ -367,7 +379,9 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   card), price or kind, distance, service icons, opening status, max length and max height, and a **Directions**
   button into route planning when the spot has coordinates (three taps from the idle map), with a
   muted status line above the card when Pubky places, map places, or offline search sources leave
-  results incomplete. Tapping the card opens its place page, and tapping a pin focuses its card.
+  results incomplete. Tapping the card opens its place page, and tapping a pin or swiping cards
+  focuses that spot and moves the map to keep it in view (unlike **Search this area**, filter
+  changes, slower source updates, or closing **Add a spot**).
   A name with a word too wide for the room beside the photo (such as "Wohnmobilstellplatz" at a
   large font), or a name that would need more than the card's two lines there (three at a large
   font), goes above the photo on the card's whole width, where it has more room; the same name goes
@@ -435,9 +449,10 @@ Photon, and the base map's tiles, and marks every place of that kind in view bey
   when far matches were omitted for **Everywhere**. While the map's badges in the area have not
   been read yet (for up to three seconds after the sources finish), or once **This area** has a
   badge in view, the map does not zoom out to places elsewhere. With nothing in the area once the
-  map's badges have been read or that wait ends, the list has the nearby places elsewhere and the
-  map goes to them; they stay listed when a slower answer or a badge then finds one in the area,
-  and the map stays where it is.
+  map's badges have been read or that wait ends, an initial search lists the nearby places elsewhere
+  and the map goes to them; they stay listed when a slower answer or a badge then finds one in the
+  area, and the map stays where it is. **Search this area** on a kind of place stays in **This area**
+  even when nothing is there until **Everywhere** is picked or **This area** is unpicked.
 - Unpicking **This area** lists those elsewhere too until the text is searched again (also with
   **Search this area**). **Everywhere**, or **This area** tapped, holds as any pick does.
 - The badges in the area searched are also in the list, after the close or Pubky-referenced results

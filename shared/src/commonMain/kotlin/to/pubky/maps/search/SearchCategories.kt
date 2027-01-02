@@ -5,6 +5,7 @@ import to.pubky.maps.config.reaches
 import to.pubky.maps.offline.OfflinePlace
 import to.pubky.maps.offline.OfflinePlaceSearch
 import to.pubky.maps.offline.WordSearch
+import to.pubky.maps.place.osmTagValues
 
 /** One OpenStreetMap tag, as `key=value` (`amenity=cafe`). */
 data class OsmTag(
@@ -29,8 +30,9 @@ data class SearchCategory(
     val tagFacts: Map<OsmTag, TagFacts> = emptyMap(),
 ) {
     /**
-     * Whether a place tagged [key]=[value] with [facts] belongs to the category by [tagFacts]: a tag
-     * without a rule (or a place of no tag of the category) always does.
+     * Whether a place tagged [key]=[value] (splitting `;`-delimited OSM tag values) with [facts]
+     * belongs to the category by [tagFacts]: a tag without a rule (or a place of no tag of the
+     * category) always does, and every listed tag value's rule must admit [facts].
      */
     fun admits(
         key: String?,
@@ -38,7 +40,10 @@ data class SearchCategory(
         facts: Map<String, String>,
     ): Boolean {
         if (tagFacts.isEmpty() || key == null || value == null) return true
-        return tagFacts[OsmTag(key, value)]?.admits(facts) ?: true
+        val normalizedKey = key.trim().lowercase()
+        return value.osmTagValues().all { token ->
+            tagFacts[OsmTag(normalizedKey, token)]?.admits(facts) ?: true
+        }
     }
 
     /**
@@ -169,8 +174,9 @@ data class TagFacts(
     fun admits(facts: Map<String, String>): Boolean =
         facts.matchesRequiredFacts(required) &&
             refused.none { (key, values) ->
-                val value = facts[key]?.trim()?.lowercase() ?: return@none false
-                values.any { it.trim().lowercase() == value }
+                val factValues = facts.osmTagValues(key)
+                factValues.isNotEmpty() &&
+                    values.any { it.trim().lowercase() in factValues }
             }
 
     /** The keys the rule reads, which a source must fetch to apply it. */

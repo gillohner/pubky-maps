@@ -530,4 +530,24 @@ class SearchCategoriesTest {
                 registerTestSearchAssets()
             }
         }
+
+    @Test
+    fun admitsSplitsSemicolonTagValuesAndFactLists() {
+        val overnight = OVERNIGHT_CATEGORY
+        assertFalse(overnight.admits("tourism", "camp_site;caravan_site", mapOf("caravans" to "no")))
+        assertFalse(overnight.admits("tourism", "caravan_site;camp_site", mapOf("caravans" to "no")))
+        assertFalse(overnight.admits("tourism", "caravan_site;camp_site", mapOf("access" to "customers;private")))
+        assertFalse(overnight.admits(" TOURISM ", "CARAVAN_SITE ; camp_site ", mapOf("caravans" to "no")))
+        assertTrue(overnight.admits("tourism", "caravan_site;camp_site", mapOf("fee" to "no")))
+
+        assertFalse(overnight.admits("amenity", "parking;sanitary_dump_station", emptyMap()))
+        assertTrue(overnight.admits("amenity", "parking;sanitary_dump_station", mapOf("motorhome" to "yes;designated")))
+        assertFalse(
+            overnight.admits(
+                "amenity",
+                "parking;sanitary_dump_station",
+                mapOf("motorhome" to "yes", "access" to "private;customers"),
+            ),
+        )
+    }
 }

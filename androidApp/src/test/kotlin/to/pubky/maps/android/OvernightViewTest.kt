@@ -64,6 +64,7 @@ import to.pubky.maps.search.SearchActions
 import to.pubky.maps.search.SearchFilters
 import to.pubky.maps.search.SearchMode
 import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SearchScope
 import to.pubky.maps.search.SearchState
 import to.pubky.maps.search.SourceState
 import to.pubky.maps.ui.PubkyMapsTheme
@@ -758,6 +759,79 @@ class OvernightViewTest {
         val free = compose.onNodeWithContentDescription(OvernightFilter.Free.label).getBoundsInRoot()
         // The bar's field sits inside the bar; the bar itself starts at the map controls' 16 dp margin.
         assertEquals("first filter in line with the bar's start edge", 16f, free.left.value, 0.5f)
+    }
+
+    @Test
+    fun emptyAreaShowsNoPlacesToStayAndShowNearestButtonAtNormalAndLargeFont() {
+        var nearestClicks = 0
+        val emptyState =
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                overnightView = true,
+                resultsViewKnown = true,
+                searchedThisArea = true,
+                results = emptyList(),
+                nearestOvernightElsewhere = spot2,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                overpass = SourceState.Answered,
+            )
+        var showLarge by mutableStateOf(false)
+        compose.setContent {
+            val base = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides if (showLarge) Density(base.density, fontScale = 2f) else base,
+            ) {
+                Harness(
+                    search = emptyState,
+                    actions = SearchActions(onShowNearestOvernight = { nearestClicks++ }),
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("No places to stay in this area").assertIsDisplayed()
+        compose.onNodeWithText("Show nearest: Parkplatz Donauhalle, 1.3 km").assertIsDisplayed().performClick()
+        assertEquals(1, nearestClicks)
+
+        showLarge = true
+        compose.waitForIdle()
+        val buttonBounds = compose.onNodeWithText("Show nearest: Parkplatz Donauhalle, 1.3 km").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Show nearest fits screen at 200 % font: $buttonBounds",
+            buttonBounds.left >= 0.dp && buttonBounds.right <= 412.dp && buttonBounds.bottom <= 915.dp,
+        )
+    }
+
+    @Test
+    fun emptyAreaStillSaysNoPlacesToStayWhenPinakesIsUnreachable() {
+        val emptyState =
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                overnightView = true,
+                resultsViewKnown = true,
+                searchedThisArea = true,
+                results = emptyList(),
+                nearestOvernightElsewhere = spot1,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Unreachable,
+                overpass = SourceState.Answered,
+            )
+        compose.setContent {
+            Harness(
+                search = emptyState,
+                actions = SearchActions(onShowNearestOvernight = {}),
+            )
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("No places to stay in this area").assertIsDisplayed()
+        compose.onNodeWithText("Pubky places are not answering").assertIsDisplayed()
+        compose.onNodeWithText("Show nearest: Wohnmobilstellplatz Donaubad", substring = true).assertIsDisplayed()
     }
 
     /** The filter row: the one list with a column for each filter (its first item may have scrolled away). */

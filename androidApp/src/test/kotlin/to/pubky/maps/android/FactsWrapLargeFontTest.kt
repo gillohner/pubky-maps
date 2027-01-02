@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -39,7 +40,18 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.account.AccountState
+import to.pubky.maps.account.AccountUser
+import to.pubky.maps.account.Connection
+import to.pubky.maps.cache.CachedAccount
+import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.GermanSticker
 import to.pubky.maps.config.VehicleProfile
+import to.pubky.maps.fuel.FuelCountryMeta
+import to.pubky.maps.fuel.FuelGrade
+import to.pubky.maps.fuel.FuelPriceEntry
+import to.pubky.maps.fuel.FuelStation
+import to.pubky.maps.fuel.FuelStationPrices
 import to.pubky.maps.links.GeoPoint
 import to.pubky.maps.links.LinkProvider
 import to.pubky.maps.links.OsmId
@@ -48,12 +60,20 @@ import to.pubky.maps.map.TappedTransitRoute
 import to.pubky.maps.map.TransitVectorRouteBody
 import to.pubky.maps.map.TransitVectorRouteDetails
 import to.pubky.maps.map.TransitVectorStop
+import to.pubky.maps.map.guidedPlaceDetailText
 import to.pubky.maps.net.NetworkKind
 import to.pubky.maps.offline.OfflineMapsScreen
 import to.pubky.maps.offline.OfflineMapsState
 import to.pubky.maps.offline.regions.RegionActions
 import to.pubky.maps.offline.regions.RegionsUi
+import to.pubky.maps.osm.OsmAddPlaceFormState
+import to.pubky.maps.osm.OsmAddPlacePage
+import to.pubky.maps.osm.OsmNearbyPlace
+import to.pubky.maps.place.ChargerConnectorAvailability
+import to.pubky.maps.place.LiveChargerStatus
+import to.pubky.maps.place.OsmDetails
 import to.pubky.maps.place.PlaceCardInfo
+import to.pubky.maps.place.PlaceClock
 import to.pubky.maps.place.PlaceHeader
 import to.pubky.maps.place.PlacePageActions
 import to.pubky.maps.place.PlacePageContext
@@ -70,7 +90,11 @@ import to.pubky.maps.routing.CameraWarningStrip
 import to.pubky.maps.routing.Directions
 import to.pubky.maps.routing.DirectionsUi
 import to.pubky.maps.routing.GuidanceBar
+import to.pubky.maps.routing.GuidanceSearchOverlay
+import to.pubky.maps.routing.GuidanceSearchUi
 import to.pubky.maps.routing.GuidanceUi
+import to.pubky.maps.routing.GuidedPlaceCard
+import to.pubky.maps.routing.GuidedPlaceCardUi
 import to.pubky.maps.routing.RouteProgress
 import to.pubky.maps.routing.RouteStatus
 import to.pubky.maps.routing.TransitItinerary
@@ -81,12 +105,33 @@ import to.pubky.maps.routing.TransitRunState
 import to.pubky.maps.routing.TransitStopPoint
 import to.pubky.maps.routing.TransitTripRun
 import to.pubky.maps.routing.TravelMode
+import to.pubky.maps.search.AlongRoutePlace
+import to.pubky.maps.search.AlongRouteState
+import to.pubky.maps.search.AlongRouteTile
+import to.pubky.maps.search.OVERNIGHT_QUERY
+import to.pubky.maps.search.OsmPlaceCategory
+import to.pubky.maps.search.OsmTag
+import to.pubky.maps.search.OvernightBottomCardPager
+import to.pubky.maps.search.PlaceKind
+import to.pubky.maps.search.RecentSearch
+import to.pubky.maps.search.SearchActions
+import to.pubky.maps.search.SearchList
+import to.pubky.maps.search.SearchMode
+import to.pubky.maps.search.SearchReach
+import to.pubky.maps.search.SearchResult
+import to.pubky.maps.search.SearchState
+import to.pubky.maps.search.SourceState
+import to.pubky.maps.settings.EmissionsAndStickersScreen
 import to.pubky.maps.tracks.OpenTrack
 import to.pubky.maps.tracks.Track
 import to.pubky.maps.tracks.TrackPanel
 import to.pubky.maps.tracks.Waypoint
 import to.pubky.maps.ui.PubkyMapsTheme
 import to.pubky.maps.ui.SheetStop
+import to.pubky.maps.you.MyPostsScreen
+import to.pubky.maps.you.YouPostItem
+import to.pubky.maps.you.YouScreen
+import to.pubky.maps.you.YouUiState
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -120,9 +165,9 @@ class FactsWrapLargeFontTest {
      * From a 200 dp split screen to a 412 dp phone in 2 dp steps, so a line is surely cut right
      * before a dot somewhere: no line starts with it. Returns how many texts wrapped at any width.
      */
-    private fun assertNoLineStartsWithTheDotAtAnyWidth(): Int {
+    private fun assertNoLineStartsWithTheDotAtAnyWidth(startWidth: Int = 200): Int {
         var wrapped = 0
-        for (w in 200..412 step 2) {
+        for (w in startWidth..412 step 2) {
             compose.runOnUiThread { width = w }
             compose.waitForIdle()
             wrapped += assertNoLineStartsWithTheDot(w)
@@ -228,11 +273,11 @@ class FactsWrapLargeFontTest {
      * number whose unit starts the next one ("1.4" over "km", "5" over "min", "1" over "change", "2" over "stops"). Returns how many texts
      * with a number and a unit wrapped at any width, so a test can check it measured a wrap at all.
      */
-    private fun assertNoNumberLeavesItsUnitAtAnyWidth(): Int {
+    private fun assertNoNumberLeavesItsUnitAtAnyWidth(startWidth: Int = 200): Int {
         val unitAfterNumber = Regex("""^[\u00A0 ]*($COUNTED_WORDS)\b""")
         val numberWithUnit = Regex("""\d[\u00A0 ]($COUNTED_WORDS)\b""")
         var wrapped = 0
-        for (w in 200..412 step 2) {
+        for (w in startWidth..412 step 2) {
             compose.runOnUiThread { width = w }
             compose.waitForIdle()
             val texts =
@@ -812,6 +857,427 @@ class FactsWrapLargeFontTest {
         for (credit in credits) compose.onNodeWithText(credit).assertHasClickAction()
     }
 
+    @Test
+    fun theSearchResultsAndRecentsFactsNeverStartALineWithTheDotAndKeepUnits() {
+        val origin = GeoPoint(47.3701, 8.5481)
+        val nearby = GeoPoint(47.3809, 8.5481) // ~1.2 km
+        val fuelMeta =
+            FuelCountryMeta(
+                country = "ch",
+                sourceName = "Test",
+                sourceUrl = "https://example.invalid/",
+                rhythmHours = 24,
+                priceRhythmHours = 168,
+                fetchedAt = 1_795_608_000L,
+                file = "ch.json.gz",
+            )
+        val fuelPrices =
+            FuelStationPrices(
+                FuelStation(
+                    "s1",
+                    "ch",
+                    nearby.lat,
+                    nearby.lon,
+                    brand = "Shell",
+                    prices =
+                        listOf(
+                            FuelPriceEntry(FuelGrade.Diesel, 1.589),
+                            FuelPriceEntry(FuelGrade.Petrol95, 1.679),
+                        ),
+                ),
+                fuelMeta,
+            )
+        val charger =
+            LiveChargerStatus(
+                stationId = "ev1",
+                point = nearby,
+                operator = "Ionity",
+                connectors = listOf(ChargerConnectorAvailability("type2_combo", "CCS", 6, 3, 180.0)),
+                fetchedAtMs = 1_795_500_000_000L,
+            )
+        val clock = PlaceClock(Instant.fromEpochSeconds(1_795_608_000L), TimeZone.UTC)
+        val museum =
+            SearchResult(
+                PlaceRef("https://osm.org/node/1", "Kunsthaus", nearby, OsmId(OsmType.Node, 1), PlaceSource.Photon, category = "Museum"),
+                openingHours = "Mo-Su 10:00-18:00",
+            )
+        val station =
+            SearchResult(
+                PlaceRef(
+                    "https://osm.org/node/2",
+                    "Shell",
+                    nearby,
+                    OsmId(OsmType.Node, 2),
+                    PlaceSource.Photon,
+                    category = "Petrol station",
+                ),
+                kind = PlaceKind.Fuel,
+                fuelPrices = fuelPrices,
+            )
+        val ev =
+            SearchResult(
+                PlaceRef(
+                    "https://osm.org/node/3",
+                    "Ionity",
+                    nearby,
+                    OsmId(OsmType.Node, 3),
+                    PlaceSource.Photon,
+                    category = "Charging station",
+                ),
+                kind = PlaceKind.Fuel,
+                chargerStatus = charger,
+                osmDetails = OsmDetails.from(mapOf("socket:type2_combo" to "6", "operator" to "Ionity", "fee" to "no")),
+            )
+        val motorhome =
+            SearchResult(
+                PlaceRef("https://osm.org/node/4", "Donaubad", nearby, OsmId(OsmType.Node, 4), PlaceSource.Map, category = "Caravan site"),
+                kind = PlaceKind.CaravanSite,
+                osmDetails =
+                    OsmDetails.from(
+                        mapOf(
+                            "tourism" to "caravan_site",
+                            "motorhome" to "yes",
+                            "caravans" to "no",
+                            "maxlength" to "8.5",
+                        ),
+                    ),
+            )
+        val recents =
+            listOf(
+                RecentSearch("kunsthaus", museum.place),
+                RecentSearch("shell", station.place),
+            )
+        var showResults by mutableStateOf(true)
+        show {
+            val state =
+                if (showResults) {
+                    SearchState(
+                        mode = SearchMode.Results,
+                        query = "test",
+                        resultsQuery = "test",
+                        results = listOf(museum, station, ev, motorhome),
+                        photon = SourceState.Answered,
+                        pinakes = SourceState.Answered,
+                    )
+                } else {
+                    SearchState(mode = SearchMode.Editing, query = "")
+                }
+            SearchList(state, recents = recents, userLocation = origin, actions = SearchActions(), now = clock)
+        }
+        val resultsWrapped = assertNoLineStartsWithTheDotAtAnyWidth()
+        val resultUnitsWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("search result facts wrap at 200 % ($resultsWrapped wrapped)", resultsWrapped >= 50)
+        assertTrue("search result units wrap at 200 % ($resultUnitsWrapped wrapped)", resultUnitsWrapped >= 10)
+        compose.runOnUiThread { showResults = false }
+        compose.waitForIdle()
+        val recentsWrapped = assertNoLineStartsWithTheDotAtAnyWidth()
+        val recentUnitsWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("recent facts wrap at 200 % ($recentsWrapped wrapped)", recentsWrapped >= 10)
+        assertTrue("recent units wrap at 200 % ($recentUnitsWrapped wrapped)", recentUnitsWrapped >= 10)
+    }
+
+    @Test
+    fun theOvernightSpotCardAndGuidedPlaceCardFactsNeverStartALineWithTheDotAndKeepUnits() {
+        val clock = PlaceClock(Instant.fromEpochSeconds(1_795_608_000L), TimeZone.UTC)
+        val origin = GeoPoint(48.400, 9.980)
+        val nearby = GeoPoint(48.412, 9.995)
+        val spotPlace =
+            PlaceRef(
+                uri = "https://osm.org/node/501",
+                name = "Donaubad",
+                point = nearby,
+                osm = OsmId(OsmType.Node, 501L),
+                source = PlaceSource.Map,
+                category = "Caravan site",
+            )
+        val spot =
+            SearchResult(
+                place = spotPlace,
+                kind = PlaceKind.CaravanSite,
+                openingHours = "Mo-Su 06:00-22:00",
+                osmDetails = OsmDetails.from(mapOf("tourism" to "caravan_site", "maxlength" to "8.5", "maxheight" to "3.4")),
+            )
+        val overnightState =
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                overnightView = true,
+                listsStaySpots = true,
+                results = listOf(spot),
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+            )
+        val guidedPlace =
+            PlaceRef(
+                uri = "https://osm.org/node/502",
+                name = "Café Kunsthaus",
+                point = nearby,
+                osm = OsmId(OsmType.Node, 502L),
+                source = PlaceSource.Map,
+                category = "Café",
+                address = "Napfgasse 4, 8001 Zürich",
+            )
+        var showGuidedCard by mutableStateOf(false)
+        show {
+            if (showGuidedCard) {
+                GuidedPlaceCard(
+                    place =
+                        GuidedPlaceCardUi(
+                            name = guidedPlace.title,
+                            detail = guidedPlaceDetailText(guidedPlace, origin, DistanceUnit.Kilometres),
+                            canAddStop = true,
+                            onAddStop = {},
+                            onClose = {},
+                        ),
+                )
+            } else {
+                OvernightBottomCardPager(
+                    state = overnightState,
+                    userLocation = origin,
+                    now = clock,
+                    reach = SearchReach.Online,
+                    extrasByUri = emptyMap(),
+                    onFocusSpot = {},
+                    onOpenSpot = {},
+                    onDirections = {},
+                    onClearFilters = {},
+                    onSearchThisArea = null,
+                )
+            }
+        }
+        // The card places an 84 dp photo/icon tile beside its facts, so below ~238 dp a single
+        // "1.7 km" token at 200 % font is wider than the remaining column (~72 dp at 200 dp).
+        val cardWrapped = assertNoLineStartsWithTheDotAtAnyWidth(startWidth = 238)
+        val cardUnitsWrapped = assertNoNumberLeavesItsUnitAtAnyWidth(startWidth = 238)
+        assertTrue("Overnight card hours wrap at 200 % ($cardWrapped wrapped)", cardWrapped >= 5)
+        assertTrue("Overnight card distance/limit units wrap at 200 % ($cardUnitsWrapped wrapped)", cardUnitsWrapped >= 10)
+        compose.runOnUiThread { showGuidedCard = true }
+        compose.waitForIdle()
+        val guidedWrapped = assertNoLineStartsWithTheDotAtAnyWidth()
+        val guidedUnitsWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("GuidedPlaceCard detail facts wrap at 200 % ($guidedWrapped wrapped)", guidedWrapped >= 5)
+        assertTrue("GuidedPlaceCard distance unit wraps at 200 % ($guidedUnitsWrapped wrapped)", guidedUnitsWrapped >= 5)
+    }
+
+    @Test
+    fun theAlongRouteSearchFactsNeverStartALineWithTheDotAndKeepUnits() {
+        val clock = PlaceClock(Instant.fromEpochSeconds(1_795_608_000L), TimeZone.UTC)
+        val nearby = GeoPoint(47.3809, 8.5481)
+        val fuelMeta =
+            FuelCountryMeta(
+                country = "it",
+                sourceName = "MIMIT",
+                sourceUrl = "https://example.invalid/",
+                rhythmHours = 36,
+                priceRhythmHours = 168,
+                fetchedAt = 1_795_608_000L,
+                file = "it.json.gz",
+            )
+        val prices =
+            FuelStationPrices(
+                FuelStation(
+                    "it1",
+                    "it",
+                    nearby.lat,
+                    nearby.lon,
+                    brand = "Eni",
+                    prices = listOf(FuelPriceEntry(FuelGrade.Diesel, 1.679)),
+                ),
+                fuelMeta,
+            )
+        val charger =
+            LiveChargerStatus(
+                stationId = "ev2",
+                point = nearby,
+                connectors = listOf(ChargerConnectorAvailability("type2_combo", "CCS", 4, 2, 150.0)),
+                fetchedAtMs = 1_795_500_000_000L,
+            )
+        val item1 =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        PlaceRef("https://osm.org/node/10", "Eni Station", nearby, OsmId(OsmType.Node, 10), PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                        fuelPrices = prices,
+                        openingHours = "24/7",
+                    ),
+                detourMeters = 80.0,
+                alongMeters = 850.0,
+                detourSeconds = 180.0,
+                fuelPrices = prices,
+            )
+        val item2 =
+            AlongRoutePlace(
+                result =
+                    SearchResult(
+                        PlaceRef("https://osm.org/node/11", "Fastned", nearby, OsmId(OsmType.Node, 11), PlaceSource.Map),
+                        kind = PlaceKind.Fuel,
+                        chargerStatus = charger,
+                        openingHours = "Mo-Fr 08:00-18:00",
+                    ),
+                detourMeters = 180.0,
+                alongMeters = 1_400.0,
+            )
+        var pickedId by mutableStateOf<String?>(null)
+        show {
+            GuidanceSearchOverlay(
+                GuidanceSearchUi(
+                    state =
+                        AlongRouteState(
+                            open = true,
+                            query = "Fuel",
+                            activeTile = AlongRouteTile.Fuel,
+                            availableFuelGrades = listOf(FuelGrade.Diesel),
+                            activeFuelGrade = FuelGrade.Diesel,
+                            results = listOf(item1, item2),
+                            selectedUri = pickedId,
+                        ),
+                    onClose = {},
+                    onBackToTiles = {},
+                    onPickTile = {},
+                    onSubmitQuery = {},
+                    onPickPlace = {},
+                    now = clock,
+                ),
+            )
+        }
+        val listWrapped = assertNoLineStartsWithTheDotAtAnyWidth()
+        val listUnitsWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("along-route list facts wrap at 200 % ($listWrapped wrapped)", listWrapped >= 20)
+        assertTrue("along-route list units wrap at 200 % ($listUnitsWrapped wrapped)", listUnitsWrapped >= 10)
+        compose.runOnUiThread { pickedId = item1.result.place.uri }
+        compose.waitForIdle()
+        val pickedWrapped = assertNoLineStartsWithTheDotAtAnyWidth()
+        val pickedUnitsWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("along-route picked card facts wrap at 200 % ($pickedWrapped wrapped)", pickedWrapped >= 10)
+        assertTrue("along-route picked card units wrap at 200 % ($pickedUnitsWrapped wrapped)", pickedUnitsWrapped >= 10)
+    }
+
+    @Test
+    fun theEmissionsSuggestionsNeverStartALineWithTheDot() {
+        show {
+            EmissionsAndStickersScreen(
+                vehicle =
+                    VehicleProfile(
+                        fuelOrPlug = "diesel",
+                        firstRegistrationYear = 2004,
+                        germanSticker = GermanSticker.Green,
+                    ),
+                onVehicleChange = {},
+                onBack = {},
+            )
+        }
+        compose.onNodeWithText("Not known\u00A0· Probably Euro 3", useUnmergedTree = true).assertExists()
+        val wrapped = assertNoLineStartsWithTheDotAtAnyWidth()
+        assertTrue("emissions suggestions wrap at 200 % ($wrapped wrapped)", wrapped >= 20)
+    }
+
+    @Test
+    fun myPostsAndYouRatingsNeverStartALineWithTheDot() {
+        val state =
+            YouUiState(
+                account =
+                    AccountState.SignedIn(
+                        AccountUser("8pin", "Test"),
+                        cached = CachedAccount("8pin", "Test", refreshedAt = null, tags = emptyList(), bookmarks = emptyList()),
+                        connection = Connection.Online,
+                    ),
+                posts =
+                    listOf(
+                        YouPostItem(
+                            place = "https://osm.org/node/1",
+                            placeName = "Kunsthaus",
+                            text = "★ 4.5 · Quiet, level, shaded spot",
+                            at = 1_795_608_000_000L,
+                            uri = "pubky://8pin/pub/social/v1/posts/1",
+                        ),
+                        YouPostItem(
+                            place = "https://osm.org/node/2",
+                            placeName = "Bakery",
+                            text = "Paid with Lightning contactless · Quick payment",
+                            at = 1_795_608_000_000L,
+                            typedKindTitle = "Paid here",
+                            uri = "pubky://8pin/pub/maps/v1/posts/2",
+                        ),
+                    ),
+                postsKnown = true,
+            )
+        var showYou by mutableStateOf(false)
+        show {
+            if (showYou) {
+                YouScreen(
+                    state = state,
+                    onBack = {},
+                    onOpenSettings = {},
+                    nowMillis = 1_795_608_060_000L,
+                    timeZone = TimeZone.UTC,
+                )
+            } else {
+                MyPostsScreen(
+                    state = state,
+                    onBack = {},
+                    nowMillis = 1_795_608_060_000L,
+                    timeZone = TimeZone.UTC,
+                )
+            }
+        }
+        val postsWrapped = assertNoLineStartsWithTheDotAtAnyWidth()
+        assertTrue("post rating lines wrap at 200 % ($postsWrapped wrapped)", postsWrapped >= 10)
+        compose.runOnUiThread { showYou = true }
+        compose.waitForIdle()
+        val youWrapped = assertNoLineStartsWithTheDotAtAnyWidth()
+        assertTrue("You page post rating lines wrap at 200 % ($youWrapped wrapped)", youWrapped >= 10)
+    }
+
+    @Test
+    fun nearbyOsmPlacesKeepFactsDotAndDistanceUnit() {
+        show {
+            OsmAddPlacePage(
+                point = GeoPoint(47.3722, 8.5446),
+                form =
+                    OsmAddPlaceFormState(
+                        category = OsmPlaceCategory(OsmTag("amenity", "cafe"), "Café", allowsUnnamed = false),
+                        name = "Conditorei Schober",
+                    ),
+                onFormChange = {},
+                categoryQuery = "",
+                onCategoryQueryChange = {},
+                categories = emptyList(),
+                nearbyPlaces =
+                    listOf(
+                        OsmNearbyPlace(
+                            osm = OsmId(OsmType.Node, 42),
+                            name = "Conditorei Schober",
+                            categoryLabel = "Bakery and café",
+                            primaryKey = "amenity",
+                            primaryValue = "cafe",
+                            point = GeoPoint(47.3722, 8.5446),
+                            distanceMeters = 180.0,
+                            tags = mapOf("amenity" to "cafe", "name" to "Conditorei Schober"),
+                        ),
+                    ),
+                fetchingNearby = false,
+                nearbyError = null,
+                reviewing = false,
+                onReview = {},
+                onBackToForm = {},
+                comment = "",
+                onCommentChange = {},
+                send = null,
+                onSend = {},
+                onConfirmNearbyAndSend = {},
+                onSwitchToEdit = {},
+                onClose = {},
+                osmUser = null,
+            )
+        }
+        val wrapped = assertNoLineStartsWithTheDotAtAnyWidth()
+        val unitsWrapped = assertNoNumberLeavesItsUnitAtAnyWidth()
+        assertTrue("nearby OSM subtitle wraps at 200 % ($wrapped wrapped)", wrapped >= 10)
+        assertTrue("nearby OSM distance unit wraps at 200 % ($unitsWrapped wrapped)", unitsWrapped >= 5)
+    }
+
     private fun layoutOf(text: String): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
         compose
@@ -852,4 +1318,4 @@ class FactsWrapLargeFontTest {
 }
 
 /** The units and counted words a number is held to in a line of facts. */
-private const val COUNTED_WORDS = "km|m|mi|ft|min|h|changes?|stops?|waypoints?|parts"
+private const val COUNTED_WORDS = "km|m|mi|ft|yd|min|h|kW|changes?|stops?|waypoints?|parts"

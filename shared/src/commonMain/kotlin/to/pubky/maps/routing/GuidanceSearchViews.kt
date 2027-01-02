@@ -74,6 +74,7 @@ import to.pubky.maps.search.overnightFilterChips
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.ui.KeepFocusClearOfEdgeFade
 import to.pubky.maps.ui.LabelIcon
 import to.pubky.maps.ui.MapSurfaces
@@ -84,7 +85,9 @@ import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.isAppDark
+import to.pubky.maps.ui.keepFactSeparators
 import to.pubky.maps.ui.scrollEdgeFade
 import to.pubky.maps.ui.successColor
 
@@ -236,7 +239,7 @@ internal fun AlongRouteResultsSheet(
                 val headerText =
                     when {
                         state.query.isBlank() -> "Stops along route"
-                        picked == null && singleFuelGrade != null -> "${state.query} · ${singleFuelGrade.label}"
+                        picked == null && singleFuelGrade != null -> factsLine(state.query, singleFuelGrade.label)
                         else -> state.query
                     }
                 Text(
@@ -358,11 +361,13 @@ internal fun AlongRouteResultsSheet(
                                 }
 
                                 state.nearEvening && state.overnightFilters.active -> {
-                                    "Nothing near ${state.eveningWindow?.clock.orEmpty()} matches ${state.overnightFilters.summaryLabel()}"
+                                    val summary = keepFactSeparators(state.overnightFilters.summaryLabel())
+                                    "Nothing near ${state.eveningWindow?.clock.orEmpty()} matches $summary"
                                 }
 
                                 state.overnightFilters.active -> {
-                                    "Nothing along your route matches ${state.overnightFilters.summaryLabel()}"
+                                    val summary = keepFactSeparators(state.overnightFilters.summaryLabel())
+                                    "Nothing along your route matches $summary"
                                 }
 
                                 state.hiddenTooShortCount > 0 -> {
@@ -469,7 +474,7 @@ private fun AlongRoutePickedCard(
                     if (fuelPrices?.isCountryMax == true) {
                         append("At most: ")
                     }
-                    append("${fuelEntry.grade.label} · ")
+                    append("${fuelEntry.grade.label}$FACT_SEPARATOR")
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
                         append(fuelEntry.formattedPrice(includeLiterUnit = true))
                     }
@@ -636,18 +641,18 @@ private fun alongRouteStatusLine(
     return buildAnnotatedString {
         append(detourText)
         if (importantOpening != null) {
-            append(" · ")
+            append(FACT_SEPARATOR)
             withStyle(SpanStyle(color = if (importantOpening.open) openColor else errorColor)) {
-                append(importantOpening.text)
+                append(keepFactSeparators(importantOpening.text))
             }
         }
         if (chargerStatus != null) {
-            append(" · ")
+            append(FACT_SEPARATOR)
             withStyle(SpanStyle(color = if (chargerStatus.hasAvailable) openColor else errorColor)) {
                 append(chargerStatus.availabilitySummaryText())
             }
             if (statusOld) {
-                append(" · ")
+                append(FACT_SEPARATOR)
                 withStyle(SpanStyle(color = errorColor)) { append("Old") }
             }
         }

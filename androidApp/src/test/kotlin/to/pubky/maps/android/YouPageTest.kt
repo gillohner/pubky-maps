@@ -574,8 +574,8 @@ class YouPageTest {
             settings = AppSettings(typedPosts = false),
             onDeletePost = { deleted += it },
         )
-        scrollTo("Rating\u00A0· ★ 4.5 · Great coffee")
-        compose.onNodeWithText("Rating\u00A0· ★ 4.5 · Great coffee", substring = true).assertIsDisplayed()
+        scrollTo("Rating\u00A0· ★ 4.5\u00A0· Great coffee")
+        compose.onNodeWithText("Rating\u00A0· ★ 4.5\u00A0· Great coffee", substring = true).assertIsDisplayed()
         compose.onAllNodesWithText("Paid here\u00A0· Paid with Lightning", substring = true).assertCountEquals(0)
         compose.onNodeWithContentDescription("Delete rating").performClick()
         compose.onNodeWithText("Delete this rating?").assertIsDisplayed()

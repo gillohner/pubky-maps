@@ -213,7 +213,7 @@ class ChargerAndFuelUiTest {
         }
 
         // Row shows socket summary and fee for Fastned, and "Plug not known" for Kiez Charger.
-        compose.onNodeWithText("2× CCS 300 kW · Paid", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("2× CCS 300\u00A0kW\u00A0· Paid", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Plug not known", substring = true).assertIsDisplayed()
 
         // Pick CCS from Plug dropdown.
@@ -1123,7 +1123,7 @@ class ChargerAndFuelUiTest {
                 }
             }
         }
-        compose.onNodeWithText("At most: Diesel €1.745 · Petrol 95 €1.583").assertIsDisplayed()
+        compose.onNodeWithText("At most: Diesel €1.745\u00A0· Petrol 95 €1.583").assertIsDisplayed()
         showPlace = true
         compose.waitForIdle()
         compose.onNodeWithText("at most €1.745/L").assertIsDisplayed()
@@ -1523,7 +1523,7 @@ class ChargerAndFuelUiTest {
                 }
             }
         }
-        compose.onNodeWithText("Diesel €1.649 · E10 €1.729", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Diesel €1.649\u00A0· E10 €1.729", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Cards").assertIsDisplayed()
         compose.onAllNodesWithText("Diesel, E10", substring = true).assertCountEquals(0)
     }
@@ -1713,7 +1713,7 @@ class ChargerAndFuelUiTest {
         assertEquals(1, availableOnlyClicks)
         assertTrue(availableOnlyFilter)
         compose.onNode(hasText("3 of 6 available", substring = true)).assertIsDisplayed()
-        compose.onNode(hasText("0 of 4 available · Old", substring = true)).assertIsDisplayed()
+        compose.onNode(hasText("0 of 4 available\u00A0· Old", substring = true)).assertIsDisplayed()
     }
 
     @Test
@@ -2192,11 +2192,11 @@ class ChargerAndFuelUiTest {
         // 2 min old -> no check time, no Old
         compose.onNode(hasText("2 of 4 available", substring = true)).assertIsDisplayed()
         compose.onNode(hasText("09:58", substring = true)).assertDoesNotExist()
-        compose.onNode(hasText("2 of 4 available · Old", substring = true)).assertDoesNotExist()
+        compose.onNode(hasText("2 of 4 available\u00A0· Old", substring = true)).assertDoesNotExist()
         // 10 min old -> shows HH:mm (09:50)
-        compose.onNode(hasText("3 of 6 available · 09:50", substring = true)).assertIsDisplayed()
+        compose.onNode(hasText("3 of 6 available\u00A0· 09:50", substring = true)).assertIsDisplayed()
         // 45 min old -> shows Old
-        compose.onNode(hasText("0 of 4 available · Old", substring = true)).assertIsDisplayed()
+        compose.onNode(hasText("0 of 4 available\u00A0· Old", substring = true)).assertIsDisplayed()
     }
 
     @Test

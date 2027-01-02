@@ -74,7 +74,8 @@ works without an OpenStreetMap account.
   already on OpenStreetMap nearby.
 - **Update instead of duplicating:** tapping **Update instead** on a nearby place switches straight
   to **Correct this place** for that existing OpenStreetMap element (stacking **Update instead**
-  below full-width place details when narrow or at large fonts). If a nearby place looks like
+  below full-width place details when narrow or at large fonts, and keeping each nearby place's
+  category dot and distance unit together on wrapped subtitles). If a nearby place looks like
   the same place, you must confirm **This is a different place** before continuing (its switch moves
   under the text when a word would not fit beside it).
 - **Place type, name and details:** pick a place type (searchable by name and OpenStreetMap preset

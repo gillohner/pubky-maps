@@ -213,7 +213,10 @@ ORDER BY a.fetched_at DESC;
 
 -- Motorhome sites, campsites, dump stations and water points in a box (with their newest details
 -- when kept), to draw the Motorhomes layer offline. Elements without a kept details row keep
--- fetched_at = 0 so they never overwrite a region pack's motorhome tags.
+-- fetched_at = 0 so they never overwrite a region pack's motorhome tags. Unary `+p.tag_key` keeps
+-- SQLite on the `place_point` bounding-box index instead of scanning every `tourism`/`amenity` row
+-- via `place_tag`, while LIKE with ESCAPE '\' admits `;`-delimited tag values without wildcard `_`
+-- matches and callers validate exact split tokens.
 motorhomePlacesInBox:
 SELECT p.osm_type, p.osm_id, p.lat, p.lon, p.name, p.tag_key, p.tag_value, d.facts, COALESCE(a.fetched_at, 0) AS fetched_at
 FROM place p
@@ -222,8 +225,8 @@ LEFT JOIN details_area a ON a.id = d.area
 WHERE p.osm_id IS NOT NULL
 AND p.lat >= :south AND p.lat < :north AND p.lon >= :west AND p.lon < :east
 AND (
-    (p.tag_key = 'tourism' AND p.tag_value IN ('caravan_site', 'camp_site'))
-    OR (p.tag_key = 'amenity' AND p.tag_value IN ('sanitary_dump_station', 'water_point'))
+    (+p.tag_key = 'tourism' AND (p.tag_value LIKE '%caravan\_site%' ESCAPE '\' OR p.tag_value LIKE '%camp\_site%' ESCAPE '\'))
+    OR (+p.tag_key = 'amenity' AND (p.tag_value LIKE '%sanitary\_dump\_station%' ESCAPE '\' OR p.tag_value LIKE '%water\_point%' ESCAPE '\'))
 )
 ORDER BY COALESCE(a.fetched_at, 0) DESC;
 

@@ -26,6 +26,7 @@ log="$out/requests.jsonl"
 : > "$log"
 # shellcheck source=scripts/ci/emulator-lib.sh
 source "$here/emulator-lib.sh"
+nbsp=$(printf '\xc2\xa0')
 
 python3 -I "$here/offline_fixture_server.py" "$port" "$log" &
 server=$!
@@ -363,7 +364,7 @@ wait_for "Fixture Town" 5 > /dev/null || fail "an offline result does not say wh
 # The opening hours kept for the area say on the row whether it is open now (the fixture's are 24/7),
 # after its kind, and its distance where the phone knows its place.
 dump=$(dump_ui "offline-row") || exit 1
-grep -qE 'text="Bakery( · [^"·]+)? · Open 24 hours"' "$dump" ||
+grep -qE "text=\"Bakery(( |${nbsp})· [^\"·]+)?( |${nbsp})· Open 24 hours\"" "$dump" ||
     fail "an offline result does not say whether it is open from the hours kept for the area (offline-row.xml)"
 wait_for "Search is offline: places from your offline maps" 5 > /dev/null ||
     fail "search does not say its results come from the offline maps"

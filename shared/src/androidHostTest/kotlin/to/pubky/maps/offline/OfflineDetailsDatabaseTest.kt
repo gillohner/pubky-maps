@@ -1,6 +1,9 @@
 package to.pubky.maps.offline
 
 import app.cash.sqldelight.db.QueryResult
+import app.cash.sqldelight.db.SqlCursor
+import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.db.SqlPreparedStatement
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -470,5 +473,145 @@ class OfflineDetailsDatabaseTest {
         assertEquals(listOf(node(1)), store.bitcoinIn(wide).mapNotNull { it.osmId })
         assertEquals(listOf(node(1)), store.veganIn(wide).map { it.osm })
         assertEquals(listOf(node(2)), store.motorhomeIn(wide).map { it.osm })
+    }
+
+    @Test
+    fun readsSemicolonMotorhomeCampDumpAndWaterSitesFromAreasAndRejectsSubstrings() {
+        val driver = driver("motorhome-semicolon-area.db")
+        OfflinePlacesDatabase.Schema.create(driver)
+        val index = SqlOfflinePlaceIndex(driver, io = Dispatchers.Unconfined)
+        index.replace(
+            "tokyo",
+            100,
+            sequenceOf(
+                OfflinePlace("東京RVパーク", node(201), "tourism", "camp_site;caravan_site", "Campsite", GeoPoint(35.680, 139.760)),
+                OfflinePlace("Nairobi Camp", node(202), "tourism", "camp_site; picnic_site", "Campsite", GeoPoint(35.681, 139.761)),
+                OfflinePlace("Parque Camper", node(203), "amenity", "parking;sanitary_dump_station", "Parking", GeoPoint(35.682, 139.762)),
+                OfflinePlace(
+                    "Site Water",
+                    node(204),
+                    "amenity",
+                    "drinking_water;water_point",
+                    "Drinking water",
+                    GeoPoint(35.6802, 139.7602),
+                ),
+                OfflinePlace(
+                    "Public Water",
+                    node(205),
+                    "amenity",
+                    "drinking_water;water_point",
+                    "Drinking water",
+                    GeoPoint(35.695, 139.765),
+                ),
+                OfflinePlace("Tagged Water", node(206), "amenity", "water_point;toilets", "Water point", GeoPoint(35.705, 139.765)),
+                OfflinePlace(
+                    "Mixed Case Site",
+                    node(207),
+                    "tourism",
+                    "Caravan_Site ; camp_site",
+                    "Caravan site",
+                    GeoPoint(35.683, 139.763),
+                ),
+                OfflinePlace("Fake Prefix", node(208), "tourism", "my_caravan_site", "Other", GeoPoint(35.684, 139.764)),
+                OfflinePlace("Fake Wildcard", node(209), "tourism", "caravanXsite", "Other", GeoPoint(35.685, 139.765)),
+                OfflinePlace("Fake Water", node(210), "amenity", "water_point_extra", "Other", GeoPoint(35.706, 139.766)),
+                OfflinePlace("Fake Camp Wildcard", node(211), "tourism", "campXsite", "Other", GeoPoint(35.686, 139.766)),
+                OfflinePlace(
+                    "Fake Dump Wildcard",
+                    node(212),
+                    "amenity",
+                    "sanitaryXdumpXstation",
+                    "Other",
+                    GeoPoint(35.687, 139.767),
+                ),
+                OfflinePlace(
+                    "Fake Water Wildcard",
+                    node(213),
+                    "amenity",
+                    "waterXpoint",
+                    "Other",
+                    GeoPoint(35.707, 139.767),
+                ),
+                OfflinePlace(
+                    "Dump Water",
+                    node(214),
+                    "amenity",
+                    "drinking_water;water_point",
+                    "Drinking water",
+                    GeoPoint(35.6822, 139.7622),
+                ),
+            ),
+        )
+        val details = SqlOfflineDetails(driver)
+        details.replace(
+            "tokyo",
+            200,
+            listOf(
+                ElementDetails(node(201), mapOf("fee" to "no")),
+                ElementDetails(node(206), mapOf("motorhome" to "yes")),
+                ElementDetails(node(210), mapOf("motorhome" to "yes")),
+                ElementDetails(node(213), mapOf("motorhome" to "yes")),
+            ),
+        )
+        val found = details.timedMotorhomeIn(GeoBox(139.70, 35.65, 139.80, 35.75)).associateBy { it.osm }
+        assertEquals(MotorhomeKind.CaravanSite, found[node(201)]?.place?.kind)
+        assertEquals(200L, found[node(201)]?.fetchedAt)
+        assertEquals("camp_site;caravan_site", found[node(201)]?.place?.facts?.get("tourism"))
+        assertEquals("no", found[node(201)]?.place?.facts?.get("fee"))
+        assertEquals(MotorhomeKind.CampSite, found[node(202)]?.place?.kind)
+        assertEquals(0L, found[node(202)]?.fetchedAt)
+        assertEquals(MotorhomeKind.DumpStation, found[node(203)]?.place?.kind)
+        assertEquals("parking;sanitary_dump_station", found[node(203)]?.place?.facts?.get("amenity"))
+        assertEquals(MotorhomeKind.WaterPoint, found[node(204)]?.place?.kind, "semicolon water point within 100 m of semicolon site kept")
+        assertNull(found[node(205)]?.place, "untagged semicolon water point far from any site must be excluded")
+        assertEquals(MotorhomeKind.WaterPoint, found[node(206)]?.place?.kind, "vehicle-tagged semicolon water point kept")
+        assertEquals(MotorhomeKind.CaravanSite, found[node(207)]?.place?.kind)
+        assertNull(found[node(208)])
+        assertNull(found[node(209)])
+        assertNull(found[node(210)])
+        assertNull(found[node(211)])
+        assertNull(found[node(212)])
+        assertNull(found[node(213)])
+        assertEquals(MotorhomeKind.WaterPoint, found[node(214)]?.place?.kind, "semicolon water point within 100 m of semicolon dump kept")
+
+        var capturedSql = ""
+        var capturedParams = 0
+        var capturedBinders: (SqlPreparedStatement.() -> Unit)? = null
+        val capturingDriver =
+            object : SqlDriver by driver {
+                override fun <R> executeQuery(
+                    identifier: Int?,
+                    sql: String,
+                    mapper: (SqlCursor) -> QueryResult<R>,
+                    parameters: Int,
+                    binders: (SqlPreparedStatement.() -> Unit)?,
+                ): QueryResult<R> {
+                    capturedSql = sql
+                    capturedParams = parameters
+                    capturedBinders = binders
+                    return driver.executeQuery(identifier, sql, mapper, parameters, binders)
+                }
+            }
+        val sqlIds =
+            OfflinePlacesDatabase(capturingDriver)
+                .offlinePlacesQueries
+                .motorhomePlacesInBox(35.65, 35.75, 139.70, 139.80)
+                .executeAsList()
+                .mapNotNull { it.osm_id }
+                .toSet()
+        for (wildcardId in listOf(209L, 211L, 212L, 213L)) {
+            assertFalse(wildcardId in sqlIds, "LIKE must escape '_' so wildcard row $wildcardId does not match")
+        }
+        val plan =
+            driver
+                .executeQuery(
+                    null,
+                    "EXPLAIN QUERY PLAN $capturedSql",
+                    { c -> QueryResult.Value(buildList { while (c.next().value) add(c.getString(3).orEmpty()) }) },
+                    capturedParams,
+                    capturedBinders,
+                ).value
+        assertTrue(plan.any { "USING INDEX place_point" in it }, "expected place_point bounding-box scan, got $plan")
+        assertFalse(plan.any { "USING INDEX place_tag" in it }, "unexpected full-table place_tag scan in $plan")
     }
 }

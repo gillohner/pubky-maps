@@ -13,6 +13,7 @@ import to.pubky.maps.place.placeDetailsSummaryText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -405,7 +406,11 @@ class VehicleHeightTest {
                         GeoPoint(35.682, 139.767),
                         "amenity",
                         "parking;sanitary_dump_station",
-                        mapOf("amenity" to "parking;sanitary_dump_station", "maxheight" to "2.1"),
+                        mapOf(
+                            "amenity" to "parking;sanitary_dump_station",
+                            "motorhome" to "yes",
+                            "maxheight" to "2.1",
+                        ),
                     ),
                     taggedPlace(
                         62,
@@ -442,6 +447,41 @@ class VehicleHeightTest {
             )
         assertEquals(setOf("キャンプ通り", "キャンプ給油所"), tokyoRanked.results.map { it.place.title }.toSet())
         assertEquals(2, tokyoRanked.hiddenTooShortCount)
+
+        // Without motorhome=yes, parking;sanitary_dump_station is left out by Overnight (and still
+        // checked for vehicle size in a dump station search).
+        val dayDumpOnly =
+            taggedPlace(
+                65,
+                "昼間ダンプ駐車場",
+                GeoPoint(35.686, 139.767),
+                "amenity",
+                "parking;sanitary_dump_station",
+                mapOf("amenity" to "parking;sanitary_dump_station", "maxheight" to "2.1"),
+            )
+        val overnightDayDump = rankOvernight("キャンプ", tokyo, listOf(dayDumpOnly))
+        assertEquals(emptyList(), overnightDayDump.results)
+        assertEquals(0, overnightDayDump.hiddenTooShortCount)
+
+        val dumpCategory = assertNotNull(searchCategoryOf("dump station"))
+        val dumpSearch =
+            SearchRanking.rankWithMeta(
+                query = "dump station",
+                area =
+                    SearchArea(
+                        tokyo,
+                        zoom = 13.0,
+                        halfDiagonalMeters = 3_000.0,
+                        view = GeoBox(tokyo.lon - 0.03, tokyo.lat - 0.02, tokyo.lon + 0.03, tokyo.lat + 0.02),
+                    ),
+                photon = emptyList(),
+                pinakes = emptyList(),
+                category = dumpCategory,
+                overpass = listOf(dayDumpOnly),
+                vehicleHeightMeters = 3.2,
+            )
+        assertEquals(emptyList(), dumpSearch.results)
+        assertEquals(1, dumpSearch.hiddenTooShortCount)
     }
 
     @Test

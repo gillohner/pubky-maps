@@ -128,8 +128,9 @@ internal val MOTORHOME_LAYER_FACT_KEYS: List<String> =
 
 /**
  * Overpass CSV query for one 1/8° cell's motorhome places (caravan sites, camp sites, dump
- * stations, and water points tagged for vehicles or within 50 m of a site or dump station) plus
- * motorhome details and a road probe ([PROBES]) to tell empty ocean from mapped land.
+ * stations, and water points tagged for vehicles or within 50 m of a site or dump station,
+ * including `;`-delimited `tourism` and `amenity` tag values) plus motorhome details and a road
+ * probe ([PROBES]) to tell empty ocean from mapped land.
  */
 internal fun overpassMotorhomeQuery(box: GeoBox): String {
     val bbox =
@@ -140,16 +141,31 @@ internal fun overpassMotorhomeQuery(box: GeoBox): String {
             degrees(box.east, up = true),
         ).joinToString(",")
     val extraCols = MOTORHOME_LAYER_FACT_KEYS.joinToString(",") { "\"$it\"" }
+    val sitesFilter = overpassSemicolonFilter("tourism", "caravan_site", "camp_site")
+    val dumpsFilter = overpassSemicolonFilter("amenity", "sanitary_dump_station")
+    val waterFilter = overpassSemicolonFilter("amenity", "water_point")
     return "[out:csv(::type,::id,::lat,::lon,name,tourism,amenity,$extraCols;false)][timeout:$QUERY_TIMEOUT_S][bbox:$bbox];" +
-        "nwr[\"tourism\"~\"^(caravan_site|camp_site)$\"]->.sites;" +
-        "nwr[\"amenity\"=\"sanitary_dump_station\"]->.dumps;" +
+        "nwr$sitesFilter->.sites;" +
+        "nwr$dumpsFilter->.dumps;" +
         "(.sites;.dumps;)->.sd;" +
         "(.sd;" +
-        "nwr[\"amenity\"=\"water_point\"][\"motorhome\"][\"motorhome\"!=\"no\"];" +
-        "nwr[\"amenity\"=\"water_point\"][\"caravans\"][\"caravans\"!=\"no\"];" +
-        "nwr[\"amenity\"=\"water_point\"][\"caravan\"][\"caravan\"!=\"no\"];" +
-        "nwr[\"amenity\"=\"water_point\"](around.sd:50););" +
+        "nwr$waterFilter[\"motorhome\"][\"motorhome\"!=\"no\"];" +
+        "nwr$waterFilter[\"caravans\"][\"caravans\"!=\"no\"];" +
+        "nwr$waterFilter[\"caravan\"][\"caravan\"!=\"no\"];" +
+        "nwr$waterFilter(around.sd:50););" +
         "out center qt $MAX_PLACES;way[highway];make $PROBE_LINE name=count(ways);out;make $END_LINE;out;"
+}
+
+/**
+ * Case-insensitive POSIX ERE filter matching any `;`-delimited token in [values] (with optional
+ * spaces around `;`) without `\s` escapes that Overpass POSIX regex engines do not share uniformly.
+ */
+private fun overpassSemicolonFilter(
+    key: String,
+    vararg values: String,
+): String {
+    val token = values.singleOrNull() ?: "(${values.joinToString("|")})"
+    return "[\"$key\"~\"^(.*;)? *$token *(;.*)?$\",i]"
 }
 
 /**

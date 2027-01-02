@@ -751,7 +751,7 @@ class MyPostsUiTest {
                 )
             }
         }
-        compose.onNodeWithText("Rating\u00A0· ★ 4.5 · Great coffee").assertIsDisplayed()
+        compose.onNodeWithText("Rating\u00A0· ★ 4.5\u00A0· Great coffee").assertIsDisplayed()
         compose.onAllNodesWithText("Paid here\u00A0· Paid with Lightning", substring = true).assertCountEquals(0)
         compose.onNodeWithContentDescription("Delete rating").performClick()
         compose.onNodeWithText("Delete this rating?").assertIsDisplayed()

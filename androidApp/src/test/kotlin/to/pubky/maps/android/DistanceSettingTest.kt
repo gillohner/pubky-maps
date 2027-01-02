@@ -245,7 +245,7 @@ class DistanceSettingTest {
                 }
             }
         }
-        compose.onNodeWithText("Café · 0.5 mi").assertExists()
+        compose.onNodeWithText("Café\u00A0· 0.5\u00A0mi").assertExists()
         compose.onNodeWithText("330 ft").assertExists()
         compose.onNodeWithText("5\u00A0min\u00A0· 1\u00A0mi").assertExists()
         compose.onNodeWithContentDescription("Track, 1.1 mi, 328 ft up, 164 ft down").assertExists()

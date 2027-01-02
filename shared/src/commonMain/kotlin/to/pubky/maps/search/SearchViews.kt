@@ -103,6 +103,7 @@ import to.pubky.maps.place.openingLine
 import to.pubky.maps.ui.AppDropdownMenu
 import to.pubky.maps.ui.AppIcons
 import to.pubky.maps.ui.Elevation
+import to.pubky.maps.ui.FACT_SEPARATOR
 import to.pubky.maps.ui.KeepFocusClearOfEdgeFade
 import to.pubky.maps.ui.LOADING
 import to.pubky.maps.ui.LabelIcon
@@ -115,6 +116,9 @@ import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.TextIcon
 import to.pubky.maps.ui.TouchTarget
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.factsLine
+import to.pubky.maps.ui.keepFactSeparators
+import to.pubky.maps.ui.keepUnitSpaces
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.placeBoundsKey
 import to.pubky.maps.ui.rememberSafeLinkOpener
@@ -122,6 +126,7 @@ import to.pubky.maps.ui.scrollEdgeFade
 import to.pubky.maps.ui.sharedBoundsOf
 import to.pubky.maps.ui.staggeredEnter
 import to.pubky.maps.ui.successColor
+import to.pubky.maps.ui.unbrokenFact
 
 /** Height of the search bar on the map. */
 internal val SearchBarHeight = 56.dp
@@ -175,6 +180,8 @@ data class SearchActions(
     val onFocusOvernight: (SearchResult) -> Unit = {},
     /** Clears all active overnight filter icons in the Overnight view. */
     val onClearOvernightFilters: () -> Unit = {},
+    /** Shows the nearest overnight place outside the searched area after an empty area search. */
+    val onShowNearestOvernight: (() -> Unit)? = null,
     /** Starts directions straight to a spot from its card (e.g. the Overnight view's card). */
     val onDirections: ((SearchResult) -> Unit)? = null,
     /** The search page's Events row: upcoming events around the map are searched at once. */
@@ -981,7 +988,7 @@ private fun emptyChargerFilterMessage(state: SearchState): String {
 }
 
 private fun emptyOvernightFilterMessage(state: SearchState): String {
-    val summary = state.filters.overnight.summaryLabel()
+    val summary = keepFactSeparators(state.filters.overnight.summaryLabel())
     val inArea = state.listedScope == SearchScope.ThisArea && state.resultsViewKnown
     return when {
         // Quiet is what stays on Pubky say, and no offline map holds them: the stays were not read,
@@ -1395,8 +1402,8 @@ private fun ResultRow(
                 now = now,
             )
         }
-        fuelSummary?.let { RowLine(it) }
-        detailSummary?.let { RowLine(it) }
+        fuelSummary?.let { RowLine(keepFactSeparators(it)) }
+        detailSummary?.let { RowLine(keepFactSeparators(keepUnitSpaces(it))) }
         resultAddress(result)?.let { RowLine(it, maxLines = rowAddressMaxLines()) }
     }
 }
@@ -1487,17 +1494,17 @@ private fun FactsLine(
         buildAnnotatedString {
             append(facts)
             if (opening != null) {
-                if (facts.isNotEmpty()) append(" · ")
-                withStyle(SpanStyle(color = hoursColor)) { append(opening.text) }
+                if (facts.isNotEmpty()) append(FACT_SEPARATOR)
+                withStyle(SpanStyle(color = hoursColor)) { append(keepFactSeparators(opening.text)) }
             }
             if (chargerStatus != null) {
-                if (facts.isNotEmpty() || opening != null) append(" · ")
+                if (facts.isNotEmpty() || opening != null) append(FACT_SEPARATOR)
                 withStyle(SpanStyle(color = statusColor)) { append(chargerStatus.availabilitySummaryText()) }
                 if (isOld) {
-                    append(" · ")
+                    append(FACT_SEPARATOR)
                     withStyle(SpanStyle(color = MaterialTheme.colorScheme.error)) { append("Old") }
                 } else if (checkTime != null) {
-                    append(" · ")
+                    append(FACT_SEPARATOR)
                     append(checkTime)
                 }
             }
@@ -1695,9 +1702,10 @@ private fun RecentRow(
                     },
         ) {
             if (place != null) {
-                listOfNotNull(place.category, distanceText(userLocation, place.point, currentDistanceUnit))
-                    .joinToString(" · ")
-                    .takeIf { it.isNotEmpty() }
+                factsLine(
+                    place.category,
+                    distanceText(userLocation, place.point, currentDistanceUnit)?.let(::unbrokenFact),
+                ).takeIf { it.isNotEmpty() }
                     ?.let { RowLine(it) }
                 (place.address ?: place.locality)?.let { RowLine(it, maxLines = rowAddressMaxLines()) }
             }
@@ -1736,7 +1744,7 @@ internal fun resultFacts(
     result: SearchResult,
     distance: String?,
     eventTime: String? = null,
-): String = listOfNotNull(eventTime ?: result.place.category, distance).joinToString(" · ")
+): String = factsLine(eventTime ?: result.place.category, distance?.let(::unbrokenFact))
 
 /**
  * "Heimplatz 1, 8001 Zürich", the district and town of an offline place, the coordinates of a named

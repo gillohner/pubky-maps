@@ -237,6 +237,20 @@ class OvernightExtrasTest {
             overnightStatusLine(base.copy(photon = SourceState.Unreachable, overpass = SourceState.Unreachable)),
         )
         assertNull(overnightStatusLine(base.copy(overpass = SourceState.Unreachable, offlineMaps = SourceState.Loading)))
+        val emptyArea = base.copy(results = emptyList(), resultsViewKnown = true, searchedThisArea = true)
+        assertNull(overnightStatusLine(emptyArea, SearchReach.Online))
+        assertEquals("Pubky places are not answering", overnightStatusLine(emptyArea.copy(pinakes = SourceState.Unreachable)))
+        assertEquals(
+            "Search is offline: places from your offline maps",
+            overnightStatusLine(
+                emptyArea.copy(
+                    photon = SourceState.Unreachable,
+                    pinakes = SourceState.Unreachable,
+                    overpass = SourceState.Unreachable,
+                    offlineMaps = SourceState.Answered,
+                ),
+            ),
+        )
     }
 
     /** A stay spot in the hills above São Paulo, as an Overnight search lists it with its stays. */

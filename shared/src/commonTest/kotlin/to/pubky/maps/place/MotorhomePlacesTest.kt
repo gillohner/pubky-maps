@@ -59,17 +59,96 @@ class MotorhomePlacesTest {
         assertEquals(
             "[out:csv(::type,::id,::lat,::lon,name,tourism,amenity,$extraCols;false)][timeout:20]" +
                 "[bbox:47.250000,8.500000,47.375000,8.625000];" +
-                "nwr[\"tourism\"~\"^(caravan_site|camp_site)$\"]->.sites;" +
-                "nwr[\"amenity\"=\"sanitary_dump_station\"]->.dumps;" +
+                "nwr[\"tourism\"~\"^(.*;)? *(caravan_site|camp_site) *(;.*)?$\",i]->.sites;" +
+                "nwr[\"amenity\"~\"^(.*;)? *sanitary_dump_station *(;.*)?$\",i]->.dumps;" +
                 "(.sites;.dumps;)->.sd;" +
                 "(.sd;" +
-                "nwr[\"amenity\"=\"water_point\"][\"motorhome\"][\"motorhome\"!=\"no\"];" +
-                "nwr[\"amenity\"=\"water_point\"][\"caravans\"][\"caravans\"!=\"no\"];" +
-                "nwr[\"amenity\"=\"water_point\"][\"caravan\"][\"caravan\"!=\"no\"];" +
-                "nwr[\"amenity\"=\"water_point\"](around.sd:50););" +
+                "nwr[\"amenity\"~\"^(.*;)? *water_point *(;.*)?$\",i][\"motorhome\"][\"motorhome\"!=\"no\"];" +
+                "nwr[\"amenity\"~\"^(.*;)? *water_point *(;.*)?$\",i][\"caravans\"][\"caravans\"!=\"no\"];" +
+                "nwr[\"amenity\"~\"^(.*;)? *water_point *(;.*)?$\",i][\"caravan\"][\"caravan\"!=\"no\"];" +
+                "nwr[\"amenity\"~\"^(.*;)? *water_point *(;.*)?$\",i](around.sd:50););" +
                 "out center qt 3000;way[highway];make probe name=count(ways);out;make end;out;",
             overpassMotorhomeQuery(cellBox),
         )
+    }
+
+    @Test
+    fun overpassQueryAndParserAdmitSemicolonMotorhomeTagsAndRejectSubstrings() {
+        val query = overpassMotorhomeQuery(cellBox)
+        val tourismRegex =
+            Regex(Regex.escape("[\"tourism\"~\"") + "([^\"]+)" + Regex.escape("\",i]"))
+                .find(query)
+                ?.groupValues
+                ?.get(1)
+                ?.let { Regex(it, RegexOption.IGNORE_CASE) }
+        assertNotNull(tourismRegex, "expected case-insensitive regex selector for tourism in $query")
+        val matchingTourism =
+            listOf(
+                "caravan_site",
+                "camp_site",
+                "caravan_site;camp_site",
+                "camp_site; caravan_site",
+                "Caravan_Site ; camp_site",
+                "attraction; camp_site ; hotel",
+            )
+        for (ok in matchingTourism) {
+            assertTrue(tourismRegex.matches(ok), "tourism regex should match $ok")
+        }
+        val nonMatchingTourism =
+            listOf(
+                "my_caravan_site",
+                "caravan_site_extra",
+                "park caravan_site",
+                "a; park caravan_site",
+                "caravan_site extra; hotel",
+                "picnic_site",
+            )
+        for (bad in nonMatchingTourism) {
+            assertTrue(!tourismRegex.matches(bad), "tourism regex must reject $bad")
+        }
+
+        val amenityPatterns =
+            Regex(Regex.escape("[\"amenity\"~\"") + "([^\"]+)" + Regex.escape("\",i]"))
+                .findAll(query)
+                .map { Regex(it.groupValues[1], RegexOption.IGNORE_CASE) }
+                .toList()
+        assertTrue(amenityPatterns.size >= 2, "expected case-insensitive regex selectors for dump and water in $query")
+        val dumpRegex = amenityPatterns.first()
+        val waterRegex = amenityPatterns.last()
+        assertTrue(dumpRegex.matches("parking;sanitary_dump_station"))
+        assertTrue(dumpRegex.matches("Parking ; Sanitary_Dump_Station ; toilets"))
+        assertTrue(!dumpRegex.matches("sanitary_dump_station_closed"))
+        assertTrue(waterRegex.matches("drinking_water;water_point"))
+        assertTrue(waterRegex.matches("Water_Point ; Toilets"))
+        assertTrue(!waterRegex.matches("water_point_park"))
+        assertTrue(!waterRegex.matches("tap water_point"))
+
+        val emptyFacts = MOTORHOME_LAYER_FACT_KEYS.joinToString("\t") { "" }
+
+        fun factCols(overrides: Map<String, String>): String = MOTORHOME_LAYER_FACT_KEYS.joinToString("\t") { overrides[it].orEmpty() }
+        val raw =
+            "node\t801\t47.365\t8.538\t東京RVパーク\tcamp_site;caravan_site\t\t$emptyFacts\n" +
+                "way\t802\t47.366\t8.539\tNairobi Picnic Camp\tcamp_site; picnic_site\t\t$emptyFacts\n" +
+                "node\t803\t47.367\t8.540\tParque Camper\t\tparking;sanitary_dump_station\t$emptyFacts\n" +
+                "node\t804\t47.368\t8.541\t\t\tdrinking_water;water_point\t$emptyFacts\n" +
+                "node\t805\t47.369\t8.542\tFake Site\tmy_caravan_site\t\t$emptyFacts\n" +
+                "node\t806\t47.370\t8.543\tMixed Site\tCaravan_Site ; camp_site\t\t$emptyFacts\n" +
+                "node\t807\t47.371\t8.544\tForbidden Water\t\twater_point;toilets\t" +
+                factCols(mapOf("motorhome" to "no")) + "\n" +
+                "probe\t0\t0\t0\t50\t\t\t$emptyFacts\n" +
+                "end\t0\t0\t0\t\t\t\t$emptyFacts\n"
+        val parsed = assertNotNull(parseOverpassMotorhomes(raw, cellBox))
+        assertEquals(5, parsed.places.size)
+        val byId = parsed.places.associateBy { it.osm }
+        assertEquals(MotorhomeKind.CaravanSite, byId[OsmId(OsmType.Node, 801)]?.kind)
+        assertEquals("camp_site;caravan_site", byId[OsmId(OsmType.Node, 801)]?.facts?.get("tourism"))
+        assertEquals(MotorhomeKind.CampSite, byId[OsmId(OsmType.Way, 802)]?.kind)
+        assertEquals(MotorhomeKind.DumpStation, byId[OsmId(OsmType.Node, 803)]?.kind)
+        assertEquals("parking;sanitary_dump_station", byId[OsmId(OsmType.Node, 803)]?.facts?.get("amenity"))
+        assertEquals(MotorhomeKind.WaterPoint, byId[OsmId(OsmType.Node, 804)]?.kind)
+        assertNull(byId[OsmId(OsmType.Node, 805)])
+        assertEquals(MotorhomeKind.CaravanSite, byId[OsmId(OsmType.Node, 806)]?.kind)
+        assertNull(byId[OsmId(OsmType.Node, 807)])
     }
 
     @Test

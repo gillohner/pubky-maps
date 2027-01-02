@@ -84,7 +84,9 @@ import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SidePanelMinWidth
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.sidePanelWidth
+import to.pubky.maps.ui.unbrokenFact
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -443,13 +445,7 @@ internal fun rememberGuidance(
         } else {
             guidedTappedPlace?.let { tappedPlace ->
                 val point = tappedPlace.point
-                val distance = open.position?.let { pos -> point?.let { pt -> formatDistance(metersBetween(pos, pt), unit) } }
-                val detail =
-                    listOfNotNull(
-                        tappedPlace.category?.takeIf { it.isNotBlank() && it != tappedPlace.title },
-                        tappedPlace.address ?: tappedPlace.locality,
-                        distance,
-                    ).joinToString(" · ").ifEmpty { null }
+                val detail = guidedPlaceDetailText(tappedPlace, open.position, unit)
                 GuidedPlaceCardUi(
                     name = tappedPlace.title,
                     detail = detail,
@@ -522,6 +518,22 @@ internal fun rememberGuidance(
                 }
             },
     )
+}
+
+/** Supporting line on the guided tapped-place card ("Café · Napfgasse 4, 8001 Zürich · 180 m"). */
+fun guidedPlaceDetailText(
+    place: PlaceRef,
+    userPosition: GeoPoint?,
+    unit: DistanceUnit,
+): String? {
+    val distance =
+        userPosition
+            ?.let { pos -> place.point?.let { pt -> unbrokenFact(formatDistance(metersBetween(pos, pt), unit)) } }
+    return factsLine(
+        place.category?.takeIf { it.isNotBlank() && it != place.title },
+        place.address ?: place.locality,
+        distance,
+    ).ifEmpty { null }
 }
 
 /** Chooses the current position for **Find a new route**, preferring the background service's latest real fix. */

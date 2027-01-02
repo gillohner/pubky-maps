@@ -85,9 +85,9 @@ class SearchResultHoursTest {
     @Test
     fun eachRowSaysWhetherItIsOpenNow() {
         show(now = zurichClock(LocalDateTime(2026, 11, 25, 12, 0)))
-        compose.onNodeWithText("Museum · Open · Closes 18:00").assertExists()
-        compose.onNodeWithText("Museum · Closed · Opens 17:00").assertExists()
-        compose.onNodeWithText("Museum · Open 24 hours").assertExists()
+        compose.onNodeWithText("Museum\u00A0· Open\u00A0· Closes 18:00").assertExists()
+        compose.onNodeWithText("Museum\u00A0· Closed\u00A0· Opens 17:00").assertExists()
+        compose.onNodeWithText("Museum\u00A0· Open 24 hours").assertExists()
         // The three above ("Opens 17:00" too): the garden and the stop add none.
         assertEquals(3, compose.onAllNodesWithText("Open", substring = true).fetchSemanticsNodes().size)
         assertEquals(1, compose.onAllNodesWithText("Closed", substring = true).fetchSemanticsNodes().size)
@@ -98,8 +98,8 @@ class SearchResultHoursTest {
         // 06:00 on a phone set to New York is 12:00 at the Kunsthaus: the museum is open, the bar not yet.
         val newYork = TimeZone.of("America/New_York")
         show(now = PlaceClock(LocalDateTime(2026, 11, 25, 6, 0).toInstant(newYork), newYork))
-        compose.onNodeWithText("Museum · Open · Closes 18:00").assertExists()
-        compose.onNodeWithText("Museum · Closed · Opens 17:00").assertExists()
+        compose.onNodeWithText("Museum\u00A0· Open\u00A0· Closes 18:00").assertExists()
+        compose.onNodeWithText("Museum\u00A0· Closed\u00A0· Opens 17:00").assertExists()
     }
 
     @Test
@@ -133,8 +133,8 @@ class SearchResultHoursTest {
                 )
             }
         }
-        compose.onNodeWithText("Café · Open · Closes 17:00").assertExists()
-        compose.onNodeWithText("Bakery · Closed · Opens Thu 08:00").assertExists()
+        compose.onNodeWithText("Café\u00A0· Open\u00A0· Closes 17:00").assertExists()
+        compose.onNodeWithText("Bakery\u00A0· Closed\u00A0· Opens Thu 08:00").assertExists()
     }
 
     @Test
