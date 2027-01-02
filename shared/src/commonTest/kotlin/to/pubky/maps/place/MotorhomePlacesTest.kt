@@ -60,13 +60,15 @@ class MotorhomePlacesTest {
             "[out:csv(::type,::id,::lat,::lon,name,tourism,amenity,$extraCols;false)][timeout:20]" +
                 "[bbox:47.250000,8.500000,47.375000,8.625000];" +
                 "nwr[\"tourism\"~\"^(.*;)? *(caravan_site|camp_site) *(;.*)?$\",i]->.sites;" +
-                "nwr[\"amenity\"~\"^(.*;)? *sanitary_dump_station *(;.*)?$\",i]->.dumps;" +
+                "nwr[\"amenity\"~\"^(.*;)? *(sanitary_dump_station|water_point) *(;.*)?$\",i]->.services;" +
+                "nwr.services[\"amenity\"~\"^(.*;)? *sanitary_dump_station *(;.*)?$\",i]->.dumps;" +
+                "nwr.services[\"amenity\"~\"^(.*;)? *water_point *(;.*)?$\",i]->.water;" +
                 "(.sites;.dumps;)->.sd;" +
                 "(.sd;" +
-                "nwr[\"amenity\"~\"^(.*;)? *water_point *(;.*)?$\",i][\"motorhome\"][\"motorhome\"!=\"no\"];" +
-                "nwr[\"amenity\"~\"^(.*;)? *water_point *(;.*)?$\",i][\"caravans\"][\"caravans\"!=\"no\"];" +
-                "nwr[\"amenity\"~\"^(.*;)? *water_point *(;.*)?$\",i][\"caravan\"][\"caravan\"!=\"no\"];" +
-                "nwr[\"amenity\"~\"^(.*;)? *water_point *(;.*)?$\",i](around.sd:50););" +
+                "nwr.water[\"motorhome\"][\"motorhome\"!=\"no\"];" +
+                "nwr.water[\"caravans\"][\"caravans\"!=\"no\"];" +
+                "nwr.water[\"caravan\"][\"caravan\"!=\"no\"];" +
+                "nwr.water(around.sd:50););" +
                 "out center qt 3000;way[highway];make probe name=count(ways);out;make end;out;",
             overpassMotorhomeQuery(cellBox),
         )
@@ -112,9 +114,17 @@ class MotorhomePlacesTest {
                 .findAll(query)
                 .map { Regex(it.groupValues[1], RegexOption.IGNORE_CASE) }
                 .toList()
-        assertTrue(amenityPatterns.size >= 2, "expected case-insensitive regex selectors for dump and water in $query")
-        val dumpRegex = amenityPatterns.first()
-        val waterRegex = amenityPatterns.last()
+        assertEquals(3, amenityPatterns.size, "expected regex selectors for services, dump and water in $query")
+        // Only the services selector scans the whole cell; dump and water pick from its set.
+        assertEquals(1, Regex(Regex.escape("nwr[\"amenity\"")).findAll(query).count(), query)
+        assertEquals(2, Regex(Regex.escape("nwr.services[\"amenity\"")).findAll(query).count(), query)
+        val (servicesRegex, dumpRegex, waterRegex) = amenityPatterns
+        assertTrue(servicesRegex.matches("parking;sanitary_dump_station"))
+        assertTrue(servicesRegex.matches("drinking_water ; Water_Point"))
+        assertTrue(!servicesRegex.matches("sanitary_dump_station_closed"))
+        assertTrue(!servicesRegex.matches("tap water_point"))
+        assertTrue(!dumpRegex.matches("water_point"))
+        assertTrue(!waterRegex.matches("sanitary_dump_station"))
         assertTrue(dumpRegex.matches("parking;sanitary_dump_station"))
         assertTrue(dumpRegex.matches("Parking ; Sanitary_Dump_Station ; toilets"))
         assertTrue(!dumpRegex.matches("sanitary_dump_station_closed"))

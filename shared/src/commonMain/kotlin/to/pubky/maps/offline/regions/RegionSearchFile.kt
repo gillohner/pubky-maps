@@ -128,6 +128,15 @@ internal class RegionSearchFile private constructor(
     private val labelKinds: List<Long> = kinds.filterValues { it.key == "place" }.keys.sorted()
     private val labelKindSet: Set<Long> = labelKinds.toSet()
 
+    /** The kinds the Motorhomes layer reads (any `;`-delimited value counts), split once per file. */
+    private val motorhomeKinds: List<Long> by lazy {
+        kinds
+            .filterValues { kind ->
+                !kind.line && kind.value.osmTagValues().any { (kind.key to it) in MOTORHOME_TAG_PAIRS }
+            }.keys
+            .sorted()
+    }
+
     /** The region's place labels that name the places around them, read once. */
     private val localities: Localities by lazy {
         val naming = kinds.filterValues { it.key == "place" && Localities.names(it.value) }
@@ -1119,12 +1128,6 @@ internal class RegionSearchFile private constructor(
         box: GeoBox,
         fetchedAt: Long,
     ): List<TimedMotorhome> {
-        val motorhomeKinds =
-            kinds
-                .filterValues { kind ->
-                    !kind.line && kind.value.osmTagValues().any { (kind.key to it) in MOTORHOME_TAG_PAIRS }
-                }.keys
-                .sorted()
         if (motorhomeKinds.isEmpty()) return emptyList()
         val expanded = box.expandedForSiteProximity()
         val cells = Cells.of(expanded, this) ?: return emptyList()
