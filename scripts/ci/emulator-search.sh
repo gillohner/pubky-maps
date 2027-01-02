@@ -672,7 +672,20 @@ print(one[0], one[1])" "$out/foraging-before.txt" "$found") || fail "no foraging
 adb shell input tap $badge  # not tap_to: a point of the map, with no label to find it by again
 # Nature's sheet already says "Foraging forecast"; only a tapped cell brings its way back to the area forecast.
 wait_for "Back to area forecast" 15 > /dev/null || fail "tapping a foraging badge did not show its cell in Nature's sheet"
-wait_for "Closed 1st–10th of each month · Max 1 kg/person/day · No picking in nature reserves." 10 > /dev/null || fail "Foraging forecast sheet missing Canton Zürich local rules"
+# The cell's page opens in Nature's half sheet, and uiautomator leaves out what is below the screen's
+# edge (the local rules, run 53274125753): raise the sheet a stop at a tap until they are in view.
+rules="Closed 1st–10th of each month · Max 1 kg/person/day · No picking in nature reserves."
+shown=""
+for _ in 1 2 3; do
+    if wait_for "$rules" 10 > /dev/null; then
+        shown=1
+        break
+    fi
+    xy=$(wait_for "Drag handle" 3) || fail "no handle on Nature's sheet"
+    adb shell input tap $xy  # not tap_to: it raises the sheet a stop
+    sleep 2
+done
+[ -n "$shown" ] || fail "Foraging forecast sheet missing Canton Zürich local rules"
 dump_foraging=$(dump_ui "foraging-sheet") || exit 1
 grep -q 'Canton Zürich, Switzerland' "$dump_foraging" || fail "Foraging forecast sheet missing Canton Zürich header (foraging-sheet.xml)"
 [ "$(grep -o 'text="Foraging forecast"' "$dump_foraging" | wc -l)" = 1 ] || fail "a second Foraging forecast sheet opened over Nature's (foraging-sheet.xml)"
