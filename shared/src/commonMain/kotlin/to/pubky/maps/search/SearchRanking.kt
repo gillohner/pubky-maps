@@ -1563,21 +1563,29 @@ private val LANDMARK_TAGS: Map<String, Set<String>?> =
         "waterway" to setOf("river", "waterfall"),
     )
 
+/** Whether [key] is in this map and names every value (a `null` set) or one of [values]. */
 private fun Map<String, Set<String>?>.has(
     key: String,
-    value: String?,
-): Boolean = containsKey(key) && (this[key] == null || value in this[key].orEmpty())
+    values: List<String>,
+): Boolean = containsKey(key) && (this[key] == null || values.any { it in this[key].orEmpty() })
 
+/**
+ * How much a name alone means a place tagged [key]=[value], case ignored. A `;` list counts each
+ * value ([osmTagValues]), and a landmark value wins over a minor one: `tourism=museum;information`
+ * is the museum, `highway=bus_stop;crossing` the bus stop.
+ */
 internal fun prominenceOf(
     key: String?,
     value: String?,
-): Prominence =
-    when {
-        key == null -> Prominence.Ordinary
-        MINOR_TAGS.has(key, value) -> Prominence.Minor
-        LANDMARK_TAGS.has(key, value) -> Prominence.Landmark
+): Prominence {
+    val normalizedKey = key?.trim()?.lowercase() ?: return Prominence.Ordinary
+    val values = value.osmTagValues()
+    return when {
+        LANDMARK_TAGS.has(normalizedKey, values) -> Prominence.Landmark
+        MINOR_TAGS.has(normalizedKey, values) -> Prominence.Minor
         else -> Prominence.Ordinary
     }
+}
 
 /** The same for a Pinakes card's schema.org type. */
 internal fun prominenceOf(schemaType: String?): Prominence =
@@ -1721,8 +1729,10 @@ private val SETTLEMENT_PHOTON_TYPES = setOf("city", "locality", "district")
 private val SETTLEMENT_OSM_VALUES =
     setOf("city", "town", "village", "hamlet", "suburb", "quarter", "borough", "municipality", "locality")
 
+/** A settlement by Photon's type or by any value of its `place` tag (`place=hamlet;village`), case ignored. */
 private fun PhotonPlace.isSettlement(): Boolean =
-    type in SETTLEMENT_PHOTON_TYPES || (osmKey == "place" && osmValue in SETTLEMENT_OSM_VALUES)
+    type in SETTLEMENT_PHOTON_TYPES ||
+        (osmKey?.trim()?.lowercase() == "place" && osmValue.osmTagValues().any { it in SETTLEMENT_OSM_VALUES })
 
 /**
  * [word] ([normalizeForMatch]) with umlauts typed as "ae", "oe" and "ue" written "a", "o" and "u",

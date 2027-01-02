@@ -238,7 +238,8 @@ restaurant); Overpass and downloaded areas find only a place whose tag is that v
   the finished rings are kept for that search without caching the partial answer); name-only matches
   follow, while far matches (beyond the local
   radius) appear only under **Everywhere** (except a Photon settlement such as a city or town whose
-  whole name equals the typed word, which stays in the list).
+  whole name equals the typed word, which stays in the list). A place counts as a settlement by
+  Photon's type or by any value of its `place` tag (`place=hamlet;village`).
 - For EV charging (`charging_station`) and petrol station (`fuel`) category searches, Overpass and
   kept offline details also carry plug counts and output power (`socket:*`, `socket:*:output`),
   fuel types (`fuel:*` including `lpg` and `adblue`), `operator`, `fee`/`charge`, and `payment:*`
@@ -602,7 +603,10 @@ from recent searches**; only TalkBack's action removes it at once.
 ## Ranking
 
 `SearchRanking` ranks the merged answers by text match, distance, each source's order, prominence,
-preferred fuel from **Settings → My vehicle** on `amenity=fuel` searches, and Pubky collections. The
+preferred fuel from **Settings → My vehicle** on `amenity=fuel` searches, and Pubky collections. A
+landmark (a museum, a peak, a town) ranks higher and a stop or signpost named after a place lower; a
+tag that lists several values counts each of them, and a landmark value wins, so
+`tourism=museum;information` is a museum and `highway=bus_stop;crossing` a stop. The
 ranking is checked against a fixed Zürich query set with recorded answers
 (`shared/src/commonTest/fixtures/search/`, refreshed by `scripts/search/record-fixtures.py`).
 

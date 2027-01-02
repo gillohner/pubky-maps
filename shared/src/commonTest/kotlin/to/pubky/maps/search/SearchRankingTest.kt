@@ -402,6 +402,21 @@ class SearchRankingTest {
     }
 
     @Test
+    fun aSemicolonTagListIsALandmarkOrMinorByAnyValueAndLandmarkWins() {
+        assertEquals(Prominence.Landmark, prominenceOf("tourism", "attraction;museum"))
+        assertEquals(Prominence.Landmark, prominenceOf("tourism", "museum; information"))
+        assertEquals(Prominence.Landmark, prominenceOf("tourism", "Information;Museum"))
+        assertEquals(Prominence.Minor, prominenceOf("highway", "bus_stop;crossing"))
+        assertEquals(Prominence.Minor, prominenceOf("highway", "traffic_signals;bus_stop"))
+        assertEquals(Prominence.Ordinary, prominenceOf("amenity", "cafe;restaurant"))
+        assertEquals(Prominence.Ordinary, prominenceOf("highway", " ; "))
+        assertEquals(Prominence.Ordinary, prominenceOf("tourism", "museums"))
+        assertEquals(Prominence.Minor, prominenceOf("information", null))
+        assertEquals(Prominence.Ordinary, prominenceOf(null, "museum"))
+        assertEquals(Prominence.Landmark, prominenceOf(" Tourism", "Museum"))
+    }
+
+    @Test
     fun aFarExactMatchBeatsANearPartialOne() {
         val rows = rank("lugano", "lugano")
         assertEquals("Lugano", rows.first().place.title)
@@ -575,6 +590,18 @@ class SearchRankingTest {
 
     @Test
     fun frenchAireKeepsExactVillageNamedAireBesideOvernightPlaces() {
+        // Photon's type or any value of a `place` list makes the village a settlement.
+        for ((osmValue, type) in listOf("village" to "locality", "hamlet;village" to "other")) {
+            assertAireKeepsVillage("place", osmValue, type)
+        }
+        assertAireKeepsVillage("Place", "Village", "other")
+    }
+
+    private fun assertAireKeepsVillage(
+        osmKey: String,
+        osmValue: String,
+        type: String,
+    ) {
         val annecy =
             SearchArea(
                 GeoPoint(45.899, 6.129),
@@ -588,9 +615,9 @@ class SearchRankingTest {
                 osm = OsmId(OsmType.Relation, 9_001),
                 name = "Aire",
                 point = GeoPoint(43.700, -0.263),
-                osmKey = "place",
-                osmValue = "village",
-                type = "locality",
+                osmKey = osmKey,
+                osmValue = osmValue,
+                type = type,
                 street = null,
                 houseNumber = null,
                 postcode = "40800",
@@ -629,7 +656,11 @@ class SearchRankingTest {
                         ),
                     ),
             )
-        assertEquals(setOf("Aire du Lac", "Camping Plage", "Aire"), ranked.results.map { it.place.title }.toSet())
+        assertEquals(
+            setOf("Aire du Lac", "Camping Plage", "Aire"),
+            ranked.results.map { it.place.title }.toSet(),
+            "$osmKey=$osmValue, type $type",
+        )
         assertTrue(ranked.results.none { it.place.osm == OsmId(OsmType.Node, 9_002) })
     }
 
