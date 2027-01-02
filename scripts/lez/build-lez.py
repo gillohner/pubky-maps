@@ -709,6 +709,17 @@ def _geojson_geom_to_polygons(geom: dict) -> list[RingPolygon]:
     return out
 
 
+# transport.data.gouv.fr marks an open-ended ZFE phase with `date_fin` 2999-12-31; the last calendar day means the same.
+FR_OPEN_END_DATES = frozenset({"2999-12-31", "9999-12-31"})
+
+
+def _fr_phase_dates(props: dict, zone_id: str) -> tuple[str, str]:
+    """Returns a French ZFE phase's checked (`date_debut`, `date_fin`), `date_fin` empty when open-ended."""
+    d1 = _safe_iso_date(props.get("date_debut"), zone_id=zone_id, field_name="date_debut", source="France ZFE")
+    d2 = _safe_iso_date(props.get("date_fin"), zone_id=zone_id, field_name="date_fin", source="France ZFE")
+    return d1, ("" if d2 in FR_OPEN_END_DATES else d2)
+
+
 def parse_fr_aires(aires_json: dict, zfe_ids_csv: str, checked_date: str) -> list[ZoneRecord]:
     features = aires_json.get("features")
     if not isinstance(features, list) or len(features) < 5:
@@ -737,13 +748,12 @@ def parse_fr_aires(aires_json: dict, zfe_ids_csv: str, checked_date: str) -> lis
         # so scheduled tightenings (e.g. Strasbourg / Saint-Étienne 2027-01-01) work offline by route date.
         active_cands: list[tuple[str, str, dict]] = []
         future_cands: list[tuple[str, str, dict]] = []
+        phase_dates: dict[int, tuple[str, str]] = {}
         for feat in feats:
             p = feat.get("properties") or {}
             zid = str(p.get("id") or "")
-            d1 = str(p.get("date_debut") or "")[:10]
-            d2 = str(p.get("date_fin") or "")[:10]
-            if d2 == "2999-12-31":
-                d2 = ""
+            d1, d2 = _fr_phase_dates(p, zid)
+            phase_dates[id(feat)] = (d1, d2)
             if d2 and d2 < checked_date:
                 continue
             vp = _fr_critair_level(p.get("vp_critair"))
@@ -811,12 +821,10 @@ def parse_fr_aires(aires_json: dict, zfe_ids_csv: str, checked_date: str) -> lis
                 hours_raw = "24/7"
             name = siren_names.get(siren) or FR_SIREN_FALLBACK_NAMES.get(siren) or f"ZFE {zid}"
             url = clean_http_url(p.get("url_site_information") or p.get("url_site") or p.get("url_arrete"))
-            d1 = str(p.get("date_debut") or "")[:10]
-            d2 = str(p.get("date_fin") or "")[:10]
-            if d2 == "2999-12-31":
-                d2 = ""
+            d1, d2 = phase_dates[id(feat)]
             if idx + 1 < len(chosen_feats):
-                next_d1 = str((chosen_feats[idx + 1].get("properties") or {}).get("date_debut") or "")[:10]
+                # A later chosen phase is a future one, so its start is a checked date after checked_date.
+                next_d1 = phase_dates[id(chosen_feats[idx + 1])][0]
                 if next_d1 and (not d2 or d2 >= next_d1):
                     d2 = (dt.date.fromisoformat(next_d1) - dt.timedelta(days=1)).isoformat()
             zones.append(
@@ -1795,14 +1803,18 @@ def _format_atlas_horario(horario: dict | None) -> str:
 LAST_ISO_DATE = dt.date.max.isoformat()
 
 
-def _safe_iso_date(raw: object, *, zone_id: str = "", field_name: str = "") -> str:
-    """Parses optional Atlas `desde`/`hasta` ISO dates and fails loudly on non-empty malformed values."""
+def _safe_iso_date(raw: object, *, zone_id: str = "", field_name: str = "", source: str = "Spain Atlas ZBE") -> str:
+    """Parses an optional source date (Atlas `desde`/`hasta`, French `date_debut`/`date_fin`) to YYYY-MM-DD.
+
+    Fails loudly on a non-empty malformed value, naming the source, zone and field, so the weekly build
+    stops instead of shipping a date the app cannot compare.
+    """
     if raw is None:
         return ""
     who = f"zone '{zone_id}' " if zone_id else ""
     what = f"'{field_name}' " if field_name else ""
     if isinstance(raw, bool):
-        raise RuntimeError(f"Spain Atlas ZBE {who}has malformed {what}date: {raw!r}")
+        raise RuntimeError(f"{source} {who}has malformed {what}date: {raw!r}")
     text = str(raw).strip()
     if not text:
         return ""
@@ -1811,12 +1823,12 @@ def _safe_iso_date(raw: object, *, zone_id: str = "", field_name: str = "") -> s
         r"^\d{4}-\d{2}-\d{2}(?:$|[Zz]$|[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?$)",
         text,
     ):
-        raise RuntimeError(f"Spain Atlas ZBE {who}has malformed {what}date: {text!r}")
+        raise RuntimeError(f"{source} {who}has malformed {what}date: {text!r}")
     try:
         dt.date.fromisoformat(head)
         return head
     except ValueError as exc:
-        raise RuntimeError(f"Spain Atlas ZBE {who}has malformed {what}date: {text!r}") from exc
+        raise RuntimeError(f"{source} {who}has malformed {what}date: {text!r}") from exc
 
 
 def _es_rule_weight_tonnes(rule: dict) -> float | None:

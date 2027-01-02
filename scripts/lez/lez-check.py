@@ -235,6 +235,61 @@ class BuildLezTests(unittest.TestCase):
         self.assertEqual("crit_air:vp=2,vul=1,pl=0", by_id["fr:246700488-ZFE-003"].sticker)
         self.assertEqual("2027-01-01", by_id["fr:246700488-ZFE-003"].valid_from)
 
+    def test_fr_aires_phase_dates_are_checked_and_both_open_ends_are_open(self) -> None:
+        ring = [[[4.35, 45.40], [4.45, 45.40], [4.45, 45.48], [4.35, 45.48], [4.35, 45.40]]]
+
+        def feature(zid: str, date_debut: object, date_fin: object) -> dict:
+            return {
+                "properties": {
+                    "id": zid,
+                    "vp_critair": "V3",
+                    "vul_critair": "V3",
+                    "pl_critair": "V3",
+                    "date_debut": date_debut,
+                    "date_fin": date_fin,
+                },
+                "geometry": {"type": "Polygon", "coordinates": ring},
+            }
+
+        fillers = [feature(f"20000000{i}-ZFE-001", "2024-01-01", None) for i in range(4)]
+        good = {
+            "features": [
+                # A 9999-12-31 end is as open as 2999-12-31: no literal valid_to, and the next phase still cuts it.
+                feature("244200770-ZFE-002", "2025-01-01T00:00:00Z", "9999-12-31"),
+                feature("244200770-ZFE-003", "2027-01-01", "2999-12-31"),
+                feature("243300316-ZFE-001", "2025-01-01", "9999-12-31"),
+                *fillers,
+            ]
+        }
+        by_id = {z.zone_id: z for z in build_lez.parse_fr_aires(good, "siren;code;epci_principal\n", "2026-12-29")}
+        self.assertEqual("2025-01-01", by_id["fr:244200770-ZFE-002"].valid_from)
+        self.assertEqual("2026-12-31", by_id["fr:244200770-ZFE-002"].valid_to)
+        self.assertEqual("2027-01-01", by_id["fr:244200770-ZFE-003"].valid_from)
+        self.assertEqual("", by_id["fr:244200770-ZFE-003"].valid_to)
+        self.assertEqual("", by_id["fr:243300316-ZFE-001"].valid_to)
+
+        for field_name, bad_value, phase in (
+            ("date_debut", "01/06/2027", "future"),
+            ("date_debut", "2027-02-30", "future"),
+            ("date_debut", "2025-01-01xyz", "active"),
+            ("date_fin", "pending", "active"),
+            ("date_fin", True, "active"),
+            ("date_fin", 20271231, "active"),
+        ):
+            zid = "244200770-ZFE-009"
+            dates = {"date_debut": "2027-01-01" if phase == "future" else "2025-01-01", "date_fin": None}
+            dates[field_name] = bad_value
+            bad = {
+                "features": [
+                    feature("244200770-ZFE-002", "2025-01-01", "2999-12-31"),
+                    feature(zid, dates["date_debut"], dates["date_fin"]),
+                    *fillers,
+                ]
+            }
+            with self.subTest(field=field_name, value=bad_value):
+                with self.assertRaisesRegex(RuntimeError, f"France ZFE zone '{zid}' has malformed '{field_name}' date"):
+                    build_lez.parse_fr_aires(bad, "siren;code;epci_principal\n", "2026-12-29")
+
     def test_ndw_xml_extracts_extended_euro_and_m1_vs_n1(self) -> None:
         # Build minimal DATEX II XML with 20 zones including Milieuzone Amsterdam (euro5) & Den Haag (_extendedValue=euro4) & ZE Amsterdam (n1)
         def zone_xml(idx: int, name: str, euro_attr: str, cat: str, fuel: str, extra_pos: str = "52.37 4.89 52.38 4.89 52.38 4.91 52.37 4.91 52.37 4.89") -> str:
