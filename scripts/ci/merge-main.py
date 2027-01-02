@@ -11,7 +11,7 @@ failed jobs" keeps the main commit of the first attempt). A run says nothing abo
 "merge main" notice names the main commit a run tested.
 
 android.yml's `changes` job picks main's commit once per run (its `main` output); every job merges
-that same commit right after its checkout, so the APK the build job makes and the scripts the
+that same commit right after its checkout, so the APK the `apk` job makes and the scripts the
 emulator jobs run come from one tree. Main itself, tags and pull requests from forks (GitHub already
 checks out their merge with the base) pass no commit and test their checkout as it is.
 
