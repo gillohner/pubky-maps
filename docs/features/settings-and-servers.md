@@ -172,7 +172,7 @@ do not fit on one line), and on a list page the server has the badge under its a
 | Opening a map link | Pinakes | In order |
 | Search | Photon, Pinakes, Place details and map layers (Overpass), Nexus | The next server takes over on an error, a timeout or "too many requests"; kind-of-place searches ask Overpass for the kind of place and the part of the map around it; an Overnight search in view asks Nexus for the Posts of the stay spots there |
 | Place pages, the map's Pubky places | Pinakes, Nexus, Wikipedia, Wikivoyage, Mangrove reviews | Pinakes and Nexus in order; Wikipedia fetches place introductions, Wikivoyage travel guides for towns, districts, sights and airports, and Mangrove read-only open reviews on page open, all off in Offline mode |
-| Foraging local rules | Photon | When a foraging cell is tapped online, `/reverse` is asked once per session for that 0.1° cell centre's country and state/canton |
+| Foraging local rules | Photon | When a foraging forecast is opened online in Nature, `/reverse` is asked once per session for the middle of its 0.1° area (about 11 km across): its country and state/canton |
 | Offline areas' place details | Place details and map layers (Overpass) | The same way |
 | Search for a kind of place | Place details and map layers (Overpass) | The same way for the kind of place and the part of the map around it (choosing the matching continent endpoint on `dresel.systems`, backing off on errors, cached 1 h) |
 | The Layers panel's [Wheelchair access](map.md#wheelchair-access), [Vegan](map.md#vegan), [Motorhomes](map.md#motorhomes), [Hiking](map.md#hiking) (`sac_scale` trail conditions) and global [Transit](map.md#layers) fallback | Place details and map layers (Overpass) | Online, the same way for each cell in view (Hiking `sac_scale` trails and outside-pack Transit fallback from zoom 14, serialized across layers, kept 7 days in memory and on disk); a server with no map of the cell hands over too; repeated cell failures are named in the panel with Try again (badge layers wait for two failed cells before showing a notice), Wheelchair access, Vegan and Motorhomes fall back to kept regions and areas offline without asking, and outside-pack Transit draws any 7-day cached cells offline without asking |
@@ -250,7 +250,8 @@ system bars' icons, as Google Maps, CoMaps and OsmAnd let a dark phone keep a li
 miles and feet in the US, miles and yards in the UK, kilometres and metres elsewhere. **Miles** uses
 miles and yards when the phone's region does, else miles and feet. It sets search rows, place pages,
 the map's scale bar, route and leg summaries, turn steps, transit walk distances, guidance, voice
-prompts, street view step labels and track lengths and heights (heights in feet when Miles is active).
+prompts, street view step labels, track lengths and heights (heights in feet when Miles is active)
+and the sizes of areas on the Nature / Foraging sheet, its picker and the Foraging forecast server list's page.
 
 The app draws its theme's background under every screen. Only the blank window before the settings
 file is read at start-up is in the phone's theme.

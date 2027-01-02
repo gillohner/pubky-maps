@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import to.pubky.maps.config.DistanceUnit
+import to.pubky.maps.config.TemperatureUnit
 
 /**
  * The app's colours: a full Material 3 scheme from the Pubky teal #00897B (hue 185, chroma 42 in
@@ -255,6 +256,8 @@ private val LocalHighContrast = staticCompositionLocalOf { false }
 
 private val LocalDistanceUnit = staticCompositionLocalOf { DistanceUnit.Kilometres }
 
+private val LocalTemperatureUnit = staticCompositionLocalOf { TemperatureUnit.Celsius }
+
 /**
  * Whether the app draws dark: the [PubkyMapsTheme] it is in, which is the user's Settings > Theme
  * choice, not the phone's own (isSystemInDarkTheme). The map picks its light or dark style by it.
@@ -275,6 +278,12 @@ val currentDistanceUnit: DistanceUnit
     @Composable
     @ReadOnlyComposable
     get() = LocalDistanceUnit.current
+
+/** Active temperature unit: the phone's temperature preference (Android 14 Regional preferences, else its region). */
+val currentTemperatureUnit: TemperatureUnit
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalTemperatureUnit.current
 
 /** The app's "it is fine" colour for the current theme: "Open". */
 val successColor: Color
@@ -340,6 +349,7 @@ fun PubkyMapsTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     distanceUnit: DistanceUnit = DistanceUnit.Kilometres,
     highContrast: Boolean = false,
+    temperatureUnit: TemperatureUnit = TemperatureUnit.Celsius,
     content: @Composable () -> Unit,
 ) {
     val scheme = appColorScheme(darkTheme, highContrast)
@@ -349,6 +359,7 @@ fun PubkyMapsTheme(
         LocalDarkTheme provides darkTheme,
         LocalHighContrast provides highContrast,
         LocalDistanceUnit provides distanceUnit,
+        LocalTemperatureUnit provides temperatureUnit,
     ) {
         // The type scale is Material 3's in the system font: no font file, every script covered.
         MaterialTheme(colorScheme = scheme, shapes = AppShapes, typography = typography, content = content)

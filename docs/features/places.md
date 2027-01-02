@@ -254,7 +254,22 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    Stations present only in the live feed open as standalone live-charger pins (`Live charger status:
    NDW Open Data` in Map data) without OpenStreetMap edits, map-problem reports, Pinakes resolve,
    or Nexus lookups.
-9. **Posts**: a single section holding a **Slept here** row on any motorhome site, campsite, car
+9. **Sleeping in a vehicle** (car parks only): shows the jurisdiction's rule on sleeping in a
+   parked vehicle in covered countries (`DE`, `FR`, `BE`, `NO`, `IT`, `PT`, `SE`, `JP`, and the
+   26 Swiss cantons) from offline country and Swiss canton boundaries (`place/ch-cantons.tsv.gz`
+   from swisstopo `swissBOUNDARIES3D`, plus `addr:country` and `addr:state` / `is_in:state` when
+   present), never claiming sleeping is allowed at that spot, keeping signs and local rules first,
+   and naming the linked source and check date. Without explicit tags, no jurisdiction rule is shown
+   near a national border (`CountryLanguages`) or within 400 m of another Swiss canton with a
+   different rule, or in foreign enclaves (`Büsingen`, `Campione`); uncovered countries show no
+   section unless restricting OpenStreetMap tags are present. Any restricting OpenStreetMap tags
+   (`overnight`, `camping`, `motorhome`, `caravan`, `caravans`, `access`, `motor_vehicle`, `vehicle`
+   and their `:conditional` forms with `no`, `private`, `customers`, `permit`, `residents`,
+   `discouraged`, `destination`, `employees`/`staff`, `guests`, `members`) show as a one-line
+   warning even where no country rule is listed (with `camping=no` beside `overnight=yes` noting
+   no camping rather than no overnight stays), and the section appears only once the boundary
+   tables have finished loading so the page never jumps.
+10. **Posts**: a single section holding a **Slept here** row on any motorhome site, campsite, car
    park, point of its own or bare `geo:` point Pinakes knows (see [Dropped pins](#dropped-pins); when signed in, opening the stay sheet for night date, quietness, levelness, legal signs
    seen, half-star rating, photos and optional note), followed by a borderless **Share your
    experience** prompt row at the top (opening the composer bottom sheet when signed in, or sign-in
@@ -264,8 +279,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    stay reports and on posts on overnight sites and car parks; otherwise relative until a week old),
    stay details (star rating, quiet, level, legal signs seen) when present, text, and attached photos
    in one card. Collections stay under **Bookmark** / **Bookmarks** and **More → Add to collection**.
-10. The same place on other services ("Also on"), as full-width rows.
-11. **Look it up on**: for hotels (Booking.com, Tripadvisor, Google Maps) and for food places and
+11. The same place on other services ("Also on"), as full-width rows.
+12. **Look it up on**: for hotels (Booking.com, Tripadvisor, Google Maps) and for food places and
     sights (Tripadvisor, Google Maps), once the place card has settled, as full-width rows. When an exact link is known
     from Pinakes "Also on", OpenStreetMap tags, or your own typed `facts` posts (`contact:tripadvisor`,
     `tripadvisor`, or a `booking.com` link in `website:booking` or `reservation:website`), the row
@@ -280,7 +295,7 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     rows of "Look it up on" drop their icons together and stay aligned; "Also on" does the same. A
     site name too long for the whole row breaks after its dot ("Booking." / "com" on a 200 dp
     split screen), and TalkBack still reads it whole.
-12. **Reviews from Mangrove**, read-only when open reviews exist for the place on
+13. **Reviews from Mangrove**, read-only when open reviews exist for the place on
     [Mangrove](https://mangrove.reviews): average 5-star rating and review count, up to three cards
     at first (**Show all N reviews** opens the rest in place), each showing reviewer name (or
     "Anonymous"), date, 5-star rating, review text, attached photos (auto-loading thumbnails
@@ -294,8 +309,8 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     foraging grid cells, uncarded `geo:` links, uncarded web links and Overture places without a
     stored `place.uri` never ask. Reviews are cached in `place-cache.db` for offline reopening
     and off in Offline mode.
-13. [Street-level photos](street-level-photos.md), after "Also on", "Look it up on" and any Mangrove reviews.
-14. **Correct this place** (for OpenStreetMap places), **Add a missing place** (for dropped pins
+14. [Street-level photos](street-level-photos.md), after "Also on", "Look it up on" and any Mangrove reviews.
+15. **Correct this place** (for OpenStreetMap places), **Add a missing place** (for dropped pins
     and typed coordinates, after checking nearby OpenStreetMap places), and **Report a map
     problem**, as full-width rows at the end. After sending or queuing an edit or new place, the
     page shows the updated values immediately with **"The map updates later."**
@@ -450,6 +465,8 @@ Paths are under `shared/src/commonMain/kotlin/to/pubky/maps/`.
 - `place/OpeningHours.kt`, `place/OsmDetails.kt`: details and opening hours.
 - `place/PlaceClock.kt`, `place/PlaceTimeZones.kt`, `place/PolygonBoundary.kt`: worldwide offline
   time zones for opening hours and events.
+- `place/SwissCantons.kt`, `place/OvernightSleepingRule.kt`: offline Swiss canton polygons and
+  per-country/canton sleeping-in-a-vehicle rules on car parks.
 - `map/KeepInView.kt`, `map/ShowPlace.kt`, `map/DroppedPin.kt`, `map/PlacePin.kt`: moving the map,
   dropped pins, the open place's pin.
 

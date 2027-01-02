@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -52,6 +53,7 @@ import org.robolectric.annotation.GraphicsMode
 import to.pubky.maps.config.AppSettings
 import to.pubky.maps.config.DataKind
 import to.pubky.maps.config.DeparturesApi
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.ServerCheck
 import to.pubky.maps.config.ServerChecker
 import to.pubky.maps.config.ServerDefaults
@@ -692,6 +694,39 @@ class SettingsInteractionTest {
 
         compose.onAllNodesWithTag(DRAG_HANDLE, useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithText("Drag a server", substring = true).assertDoesNotExist()
+    }
+
+    /** The Nature sheet says "an area about 11 km across"; its server lists say it the same way, in Settings' unit. */
+    @Test
+    @Config(qualifiers = "$PHONE-notnight-mdpi")
+    fun theForagingServerListsSayAreasInTheNatureSheetsWordsAndInSettingsUnit() {
+        var unit by mutableStateOf(DistanceUnit.Kilometres)
+        var service by mutableStateOf(Service.OpenMeteo)
+        compose.setContent {
+            PubkyMapsTheme(distanceUnit = unit) {
+                ServerListScreen(service, settings, onUpdate = {}, onAddServer = {}, onBack = {})
+            }
+        }
+
+        fun intro() =
+            compose
+                .onNodeWithText("servers:", substring = true)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.Text]
+                .joinToString()
+
+        val metric = intro()
+        assertTrue(metric, "Nature's foraging forecast" in metric)
+        assertTrue(metric, "areas about 11\u00A0km across, never your exact view" in metric)
+        unit = DistanceUnit.MilesFeet
+        compose.waitForIdle()
+        assertTrue(intro(), "areas about 6.8\u00A0mi across" in intro())
+        service = Service.Photon
+        compose.waitForIdle()
+        assertTrue(intro(), "the country and region of a foraging forecast you open in Nature" in intro())
+        for (text in listOf(metric, intro())) {
+            for (word in listOf("grid", "cell", "~", "0.1°", "Foraging layer")) assertFalse("$word in $text", word in text)
+        }
     }
 
     private fun draggingShot(name: String) {

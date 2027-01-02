@@ -69,9 +69,10 @@ done
 adb install -r "$apk" > /dev/null
 adb shell am force-stop "$pkg"
 adb reverse "tcp:$port" "tcp:$port"
-# Nothing listens on the first Photon server: the app must move on to the second.
+# Nothing listens on the first Photon server: the app must move on to the second. Kilometres by
+# choice: the emulator's region is the US, where Automatic shows miles ("0.6 mi" on Nature's sheet).
 cat > "$out/settings.json" <<JSON
-{"schemaVersion": 1, "servers": {
+{"schemaVersion": 1, "distance": "kilometres", "servers": {
   "photon": [{"name": "Down", "url": "http://127.0.0.1:$dead_port"}, {"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
   "pinakes": [{"name": "Fixtures", "url": "http://127.0.0.1:$port"}],
   "overpass": [{"name": "Fixtures", "url": "http://127.0.0.1:$port/api/interpreter"}],
@@ -690,9 +691,9 @@ dump_foraging=$(dump_ui "foraging-sheet") || exit 1
 grep -q 'Canton Zürich, Switzerland' "$dump_foraging" || fail "Foraging forecast sheet missing Canton Zürich header (foraging-sheet.xml)"
 [ "$(grep -o 'text="Foraging forecast"' "$dump_foraging" | wc -l)" = 1 ] || fail "a second Foraging forecast sheet opened over Nature's (foraging-sheet.xml)"
 grep -q 'Forests loaded here: 2 broadleaf · 1 mixed' "$dump_foraging" || fail "Foraging forecast sheet missing loaded forest summary (foraging-sheet.xml)"
-grep -q '2 Pubky finds in 1 grid cell (~1 km)' "$dump_foraging" || fail "Foraging forecast sheet missing snapped Pubky finds summary (foraging-sheet.xml)"
+grep -q '2 finds in 1 area of about 1[^a-z]*km, not the exact spot' "$dump_foraging" || fail "Foraging forecast sheet missing snapped Pubky finds summary (foraging-sheet.xml)"
 grep -q '47.36° N, 8.55° E · 2 finds' "$dump_foraging" || fail "Foraging forecast sheet missing 0.01° snapped grid row (foraging-sheet.xml)"
-grep -q 'Share a find (~1 km grid)' "$dump_foraging" || fail "Foraging forecast sheet missing Share a find button (foraging-sheet.xml)"
+grep -q 'Share a find' "$dump_foraging" || fail "Foraging forecast sheet missing Share a find button (foraging-sheet.xml)"
 wait_for "Open-Meteo (CC BY 4.0)" 5 > /dev/null || fail "Foraging forecast sheet missing Open-Meteo credit"
 grep -q 'OpenStreetMap contributors' "$dump_foraging" || fail "Foraging forecast sheet missing OpenStreetMap credit (foraging-sheet.xml)"
 screenshot foraging-sheet

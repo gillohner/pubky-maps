@@ -10,7 +10,7 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 
 /** Where an in-drive hazard report is published, or why it cannot be published now. */
-internal sealed interface HazardSpot {
+sealed interface HazardSpot {
     /** At the measured [point]; [heading] only while the user drives along the route. */
     data class At(
         val point: GeoPoint,

@@ -605,12 +605,20 @@ zoom 12 and 13 as one cell fills the screen, while the centre badge stays visibl
   mode or without a connection. A foraging tag placed directly on an exact pin or node elsewhere
   remains public at that resource, while the foraging layer draws and opens everything rounded to
   ~1 km.
-- Tapping a 0.01° grid badge opens **Foraging forecast** for that ~1 km cell (`Open ~1 km grid cell`
+- Tapping a 0.01° grid badge opens **Foraging forecast** for that ~1 km cell (**View place**
   opens its public `geo:` place page where community Tags and Posts collect). The 0.1° cell sheet
-  lists loaded grid finds (with **Try again** if Pubky places could not be reached, stacking
-  cleanly below on narrow or large-font screens) and offers **Share a find (~1 km grid)**; the
-  forest sheet offers **Share find (~1 km)** beside **View place**. Both share actions open a map
-  picker showing the 0.01° square under the map's centre (starting at your location when known and
+  lists loaded grid finds under **Finds on Pubky** (with **Try again** if Pubky places could not be
+  reached, stacking cleanly below on narrow or large-font screens) and offers **Share a find**; the
+  forest sheet offers the same **Share a find** beside **View place**. The sheet and the picker
+  name no grid: they say "Forecast for an area about 11 km across", "3 finds in 2 areas of about
+  1 km, not the exact spot" and "An area about 1 km across, not a find's exact spot", each size
+  in the distance unit of Settings (about 6.8 mi and 0.6 mi in miles), and the weather as "Rain in
+  the last 14 days: 42 mm, 14 mm of it in the last 5 days · Last 7 days: average 14 °C, low 8 °C".
+  The temperatures follow the phone's temperature unit (Android 14's Regional preferences, else the
+  region: °F in the US and its territories, the Bahamas, Belize, the Cayman Islands and Palau), and
+  the rain is in inches to a tenth ("1.7 in") when Settings' distance is miles with feet, else in
+  millimetres; the local picking rules say they are for the middle of
+  the surrounding forecast area. Both share actions open a map picker showing the 0.01° square under the map's centre (starting at your location when known and
   inside the cell), evaluate local picking rules for the picked square, wrap **Cancel** and
   **Share here** when needed at large font sizes, and disable **Share here** when Settings →
   Local rules → **Mushroom picking bans** is on and picking is closed. With **Mushroom picking

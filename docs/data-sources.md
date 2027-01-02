@@ -20,7 +20,16 @@ The app uses only public sources that need no key. Each one is credited where it
   place pages and in Map data while Overture results are shown.
 - Place details of offline areas: Overpass (OpenStreetMap data). Offline place time zones:
   [timezone-boundary-builder](https://github.com/evansiroky/timezone-boundary-builder) (ODbL,
-  OpenStreetMap-derived).
+  OpenStreetMap-derived). Offline Swiss canton boundaries for car park vehicle-sleeping rules:
+  [swisstopo swissBOUNDARIES3D](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices)
+  (Open Government Data, `place/ch-cantons.tsv.gz`, built by `scripts/place/build-swiss-cantons.py`),
+  with each covered country or Swiss canton rule citing its linked source and check date:
+  [TCS Switzerland](https://www.tcs.ch/de/camping-reisen/camping-insider/ratgeber/reisevorbereitung/wild-campen-in-der-schweiz.php),
+  [TCS Europe](https://www.tcs.ch/de/camping-reisen/camping-insider/ratgeber/reisevorbereitung/wild-campen-in-europa.php),
+  [Codice della Strada Art. 185](https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:decreto.legislativo:1992-04-30;285~art185),
+  [Código da Estrada Art. 50-A](https://www.pgdlisboa.pt/leis/lei_mostra_articulado.php?nid=349&tabela=leis),
+  [Naturvårdsverket](https://www.naturvardsverket.se/en/topics/the-right-of-public-access/activities-and-places/camper-roof-top-tent-or-caravans)
+  and [MLIT](https://www.mlit.go.jp/road/soudan/soudan_03_04.html).
 - Routes: [Valhalla](https://github.com/valhalla/valhalla) on [FOSSGIS](https://www.fossgis.de)' public
   server (OpenStreetMap data), credited under each route.
 - Low emission zones (checked offline on the phone for car routes): Germany

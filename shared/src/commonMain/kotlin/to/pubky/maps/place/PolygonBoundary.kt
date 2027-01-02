@@ -270,8 +270,8 @@ internal fun parseBoundaryRing(encoded: String): BoundaryRing? {
     for (pair in pairs) {
         val comma = pair.indexOf(',')
         if (comma <= 0) return null
-        val lon = pair.substring(0, comma).toFloatOrNull() ?: return null
-        val lat = pair.substring(comma + 1).toFloatOrNull() ?: return null
+        val lon = pair.substring(0, comma).toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+        val lat = pair.substring(comma + 1).toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
         coords[i++] = lon
         coords[i++] = lat
     }
@@ -282,9 +282,10 @@ internal fun parseBoundaryRing(encoded: String): BoundaryRing? {
 internal fun parseBoundaryBounds(encoded: String): FloatArray? {
     val parts = encoded.split(',')
     if (parts.size != 4) return null
-    val w = parts[0].toFloatOrNull() ?: return null
-    val s = parts[1].toFloatOrNull() ?: return null
-    val e = parts[2].toFloatOrNull() ?: return null
-    val n = parts[3].toFloatOrNull() ?: return null
+    val w = parts[0].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+    val s = parts[1].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+    val e = parts[2].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+    val n = parts[3].toFloatOrNull()?.takeIf { it.isFinite() } ?: return null
+    if (w > e || s > n) return null
     return floatArrayOf(w, s, e, n)
 }

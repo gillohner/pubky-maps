@@ -19,6 +19,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -41,6 +42,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -612,6 +614,102 @@ class OvernightViewTest {
         assertTrue("Expected no spurious intermediate focus, got $focused", focused.isEmpty())
         compose.onNodeWithText("Tapped Pin Spot").assertIsDisplayed()
         compose.onNodeWithText("3 of 4").assertExists()
+    }
+
+    @Test
+    fun aTalkBackPageTurnThatInterruptsThePagersOwnScrollLeavesLaterTurnsToTheUser() {
+        val spot3 =
+            overnightSpot(
+                id = 503L,
+                name = "Third Spot",
+                kindLabel = "Caravan site",
+                kind = PlaceKind.CaravanSite,
+                facts = mapOf("tourism" to "caravan_site", "fee" to "no"),
+                latOffset = 0.02,
+            )
+        val spot4 =
+            overnightSpot(
+                id = 504L,
+                name = "Fourth Spot",
+                kindLabel = "Caravan site",
+                kind = PlaceKind.CaravanSite,
+                facts = mapOf("tourism" to "caravan_site"),
+                latOffset = 0.03,
+            )
+        val lateSpot =
+            overnightSpot(
+                id = 505L,
+                name = "Late Spot",
+                kindLabel = "Caravan site",
+                kind = PlaceKind.CaravanSite,
+                facts = mapOf("tourism" to "caravan_site"),
+                latOffset = 0.04,
+            )
+        var search by mutableStateOf(
+            SearchState(
+                mode = SearchMode.Results,
+                query = OVERNIGHT_QUERY,
+                resultsQuery = OVERNIGHT_QUERY,
+                results = listOf(spot1, spot2, spot3, spot4),
+                overnightView = true,
+                listsStaySpots = true,
+                focusedOvernightUri = spot1.place.uri,
+                photon = SourceState.Answered,
+                pinakes = SourceState.Answered,
+                overpass = SourceState.Loading,
+            ),
+        )
+        val focused = mutableListOf<String>()
+        compose.setContent {
+            Harness(
+                search = search,
+                actions = SearchActions(onFocusOvernight = { focused += it.place.uri }),
+            )
+        }
+        compose.waitForIdle()
+        val pager = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.PageRight))
+
+        // A pin tap sends the pager to the second card; TalkBack's page turn takes the scroll over
+        // (no drag, so nothing but the pager's own code can clear its mark) and lands on that card.
+        val secondCardAtRest = compose.onNodeWithText("Parkplatz Donauhalle").getUnclippedBoundsInRoot().left
+        compose.mainClock.autoAdvance = false
+        search = search.copy(focusedOvernightUri = spot2.place.uri)
+        // Frame by frame until the scroll has begun, under half way: the page turn then goes from the
+        // first card to the second.
+        val secondCard = compose.onNodeWithText("Parkplatz Donauhalle")
+        var secondCardMoving = secondCardAtRest
+        var frames = 0
+        while (secondCardMoving == secondCardAtRest && frames++ < 30) {
+            compose.mainClock.advanceTimeByFrame()
+            secondCardMoving = secondCard.getUnclippedBoundsInRoot().left
+        }
+        assertTrue(
+            "The pin tap's scroll runs, under half way: $secondCardAtRest -> $secondCardMoving",
+            secondCardMoving < secondCardAtRest && secondCardMoving > secondCardAtRest / 2,
+        )
+        pager.performSemanticsAction(SemanticsActions.PageRight)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Parkplatz Donauhalle").assertIsDisplayed()
+        assertTrue("The second card was the pin tap's; got $focused", focused.isEmpty())
+
+        // The next page turn is the user's: a late answer while it runs must not pull the pager back.
+        compose.mainClock.autoAdvance = false
+        val thirdCard = compose.onNodeWithText("Third Spot")
+        val thirdCardAtRest = thirdCard.getUnclippedBoundsInRoot().left
+        pager.performSemanticsAction(SemanticsActions.PageRight)
+        // Past half way, where the pager already names the third card its current page.
+        frames = 0
+        while (thirdCard.getUnclippedBoundsInRoot().left > thirdCardAtRest / 2 && frames++ < 30) {
+            compose.mainClock.advanceTimeByFrame()
+        }
+        assertTrue("The page turn runs past half way", thirdCard.getUnclippedBoundsInRoot().left <= thirdCardAtRest / 2)
+        search = search.copy(results = listOf(spot1, spot2, spot3, spot4, lateSpot), overpass = SourceState.Answered)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Third Spot").assertIsDisplayed()
+        assertEquals(listOf(spot3.place.uri), focused)
     }
 
     @Test

@@ -76,9 +76,14 @@ import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Polygon
 import org.maplibre.spatialk.geojson.Position
 import to.pubky.maps.config.AttributionLink
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.ServerDefaults
 import to.pubky.maps.config.ServerUrl
 import to.pubky.maps.config.Service
+import to.pubky.maps.config.TemperatureUnit
+import to.pubky.maps.config.formatDistanceIn
+import to.pubky.maps.config.formatRainIn
+import to.pubky.maps.config.formatTemperatureIn
 import to.pubky.maps.config.layerMinZoom
 import to.pubky.maps.config.reaches
 import to.pubky.maps.links.OsmId
@@ -115,10 +120,12 @@ import to.pubky.maps.ui.RowEnd
 import to.pubky.maps.ui.Space
 import to.pubky.maps.ui.SystemBack
 import to.pubky.maps.ui.TAG_GLYPH
+import to.pubky.maps.ui.currentDistanceUnit
+import to.pubky.maps.ui.currentTemperatureUnit
 import to.pubky.maps.ui.isAppHighContrast
+import to.pubky.maps.ui.keepUnitSpaces
 import to.pubky.maps.ui.pillShape
 import to.pubky.maps.ui.rememberSafeLinkOpener
-import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -142,8 +149,38 @@ internal const val FORAGING_MUTED_SPECIES_ALPHA = 0.82f
 internal const val FORAGING_MUTED_SPECIES_ALPHA_HIGH_CONTRAST = 0.88f
 internal const val FORAGING_DISCLAIMER = "Forecast, not a guarantee. Never eat any wild mushroom unless you are certain of its identity."
 internal const val FORAGING_LOCAL_RULES = "Check local picking rules (closed days, daily limits, and protected areas)."
-internal const val FORAGING_CELL_BOUNDARY_NOTE =
-    "Rules are for the cell centre (~11 km grid); another canton or country may start inside it."
+
+/**
+ * About how far across one forecast area (a 0.1° cell) is, in the distance unit of Settings, its
+ * number held to its unit so large text never leaves "11" alone at a line's end.
+ */
+internal fun foragingForecastAreaSize(unit: DistanceUnit): String = keepUnitSpaces(formatDistanceIn(11_000.0, unit))
+
+/** About how far across one area of Pubky finds (a 0.01° cell) is, as [foragingForecastAreaSize]. */
+internal fun foragingFindAreaSize(unit: DistanceUnit): String = keepUnitSpaces(formatDistanceIn(1_000.0, unit))
+
+/** Under the local picking rules: which point of the forecast area they were looked up for. */
+internal fun foragingRulesAreaNote(unit: DistanceUnit): String =
+    "These rules are for the middle of the surrounding forecast area (about ${foragingForecastAreaSize(unit)} across); " +
+        "another canton or country may start inside it."
+
+/** What the sheet and the picker say about an area of finds: its size, and that this layer shows no find at its exact spot. */
+internal fun foragingFindAreaNote(unit: DistanceUnit): String =
+    "An area about ${foragingFindAreaSize(unit)} across, not a find's exact spot"
+
+/**
+ * The forecast's weather for the sheet: rain in the length unit of Settings (inches with miles and feet),
+ * temperatures in the phone's [temperature] unit, each number held to its unit at large text.
+ */
+internal fun foragingWeatherLine(
+    forecast: ForagingForecast,
+    distance: DistanceUnit,
+    temperature: TemperatureUnit,
+): String =
+    "Rain in the last 14 days: ${formatRainIn(forecast.rain14dMm, distance)}, " +
+        "${formatRainIn(forecast.rainRecent5dMm, distance)} of it in the last 5 days · " +
+        "Last 7 days: average ${formatTemperatureIn(forecast.tempMean7dC, temperature)}, " +
+        "low ${formatTemperatureIn(forecast.tempMin7dC, temperature)}"
 
 /** Polygon heat cells for [forecasts], one 0.1° rectangle per cell. */
 internal fun foragingHeatFeatures(forecasts: List<ForagingForecast>): FeatureCollection<Polygon, JsonObject> =
@@ -597,7 +634,7 @@ internal fun ForagingGridPickerOverlay(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = picker.onCancel) { Icon(AppIcons.Close, contentDescription = "Cancel") }
                     Text(
-                        "Move the map to pick a ~1 km square",
+                        "Move the map to pick an area",
                         style = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.weight(1f).padding(end = Space.lg, top = Space.xs, bottom = Space.xs).semantics { heading() },
                     )
@@ -617,7 +654,7 @@ internal fun ForagingGridPickerOverlay(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        "~1 km grid square · Shown to about 1 km",
+                        foragingFindAreaNote(currentDistanceUnit),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = Space.xs),
@@ -902,7 +939,7 @@ internal fun rememberForagingForecastDisplay(
     val subtitleLine =
         when {
             findCell != null -> {
-                "~1 km grid cell · Shown to about 1 km"
+                foragingFindAreaNote(currentDistanceUnit)
             }
 
             forest != null && forest.name != null -> {
@@ -914,7 +951,7 @@ internal fun rememberForagingForecastDisplay(
             }
 
             forecast != null -> {
-                "~11 km grid area"
+                "Forecast for an area about ${foragingForecastAreaSize(currentDistanceUnit)} across"
             }
 
             else -> {
@@ -1053,10 +1090,7 @@ internal fun ForagingForecastBodyContent(
             if (active != null) {
                 if (showHeaderTitleAndSubtitle) Spacer(Modifier.height(Space.md))
                 Text(
-                    "Last 14 days: ${active.rain14dMm.roundToInt()} mm rain " +
-                        "(${active.rainRecent5dMm.roundToInt()} mm in last 5 d) · " +
-                        "7-day temp mean ${active.tempMean7dC.roundToInt()} °C, " +
-                        "min ${active.tempMin7dC.roundToInt()} °C",
+                    foragingWeatherLine(active, currentDistanceUnit, currentTemperatureUnit),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -1071,7 +1105,7 @@ internal fun ForagingForecastBodyContent(
                 if (onOpenForestPlace != null) {
                     Spacer(Modifier.height(Space.sm))
                     OutlinedButton(onClick = { onOpenForestPlace(activeFind.cell.toPlaceRef()) }) {
-                        Text("Open ~1 km grid cell")
+                        Text("View place")
                     }
                 }
             } else {
@@ -1093,7 +1127,7 @@ internal fun ForagingForecastBodyContent(
                         }
                         if (onShareFind != null) {
                             OutlinedButton(onClick = onShareFind) {
-                                Text("Share find (~1 km)")
+                                Text("Share a find")
                             }
                         }
                     }
@@ -1103,7 +1137,7 @@ internal fun ForagingForecastBodyContent(
                     if (finds.isNotEmpty() || display.findsUnreachable) {
                         Spacer(Modifier.height(Space.sm))
                         Text(
-                            "Pubky finds (~1 km grid)",
+                            "Finds on Pubky",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.semantics { heading() },
@@ -1112,10 +1146,11 @@ internal fun ForagingForecastBodyContent(
                     }
                     if (finds.isNotEmpty()) {
                         val totalFinds = finds.sumOf { it.count }
-                        val cellWord = if (finds.size == 1) "grid cell" else "grid cells"
+                        val areaWord = if (finds.size == 1) "area" else "areas"
                         val findWord = if (totalFinds == 1) "find" else "finds"
                         Text(
-                            "$totalFinds Pubky $findWord in ${finds.size} $cellWord (~1 km) · Shown to about 1 km.",
+                            "$totalFinds $findWord in ${finds.size} $areaWord of about " +
+                                "${foragingFindAreaSize(currentDistanceUnit)}, not the exact spot",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1181,7 +1216,7 @@ internal fun ForagingForecastBodyContent(
                     if (onShareFind != null) {
                         Spacer(Modifier.height(Space.xs))
                         OutlinedButton(onClick = onShareFind) {
-                            Text("Share a find (~1 km grid)")
+                            Text("Share a find")
                         }
                     }
                 }
@@ -1483,7 +1518,7 @@ private fun ForagingLocalRulesBlock(
                             )
                         }
                         Text(
-                            FORAGING_CELL_BOUNDARY_NOTE,
+                            foragingRulesAreaNote(currentDistanceUnit),
                             style = MaterialTheme.typography.bodySmall,
                             color = detailColor,
                         )
@@ -1517,7 +1552,7 @@ private fun ForagingLocalRulesBlock(
                         )
                     }
                     Text(
-                        FORAGING_CELL_BOUNDARY_NOTE,
+                        foragingRulesAreaNote(currentDistanceUnit),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

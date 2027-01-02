@@ -82,6 +82,7 @@ import to.pubky.maps.search.AlongRouteSearch
 import to.pubky.maps.search.AlongRouteState
 import to.pubky.maps.search.alongRoutePlaceTitle
 import to.pubky.maps.search.formatDistance
+import to.pubky.maps.search.geoPointOrNull
 import to.pubky.maps.settings.TypedPostsGrant
 import to.pubky.maps.ui.Motion
 import to.pubky.maps.ui.SidePanelMinWidth
@@ -91,6 +92,7 @@ import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.sidePanelWidth
 import to.pubky.maps.ui.unbrokenFact
 import to.pubky.maps.write.HazardKind
+import to.pubky.maps.write.HazardReportPhase
 import to.pubky.maps.write.TypedDraft
 import to.pubky.maps.write.WriteController
 import to.pubky.maps.write.canPost
@@ -485,120 +487,18 @@ internal fun rememberGuidance(
         } else {
             null
         }
-    var reportingHazard by rememberSaveable { mutableStateOf(false) }
-    var pickedHazard by rememberSaveable { mutableStateOf<HazardKind?>(null) }
-    var selectingOtherHazard by rememberSaveable { mutableStateOf(false) }
-    var hazardNote by rememberSaveable { mutableStateOf("") }
-    var hazardPointLat by rememberSaveable { mutableStateOf<Double?>(null) }
-    var hazardPointLon by rememberSaveable { mutableStateOf<Double?>(null) }
-    val hazardPoint =
-        if (hazardPointLat != null && hazardPointLon != null) {
-            GeoPoint(hazardPointLat!!, hazardPointLon!!)
-        } else {
-            null
-        }
-    var hazardHeading by rememberSaveable { mutableStateOf<Int?>(null) }
-    var hazardUnavailable by rememberSaveable { mutableStateOf<String?>(null) }
-    var hazardPosting by remember { mutableStateOf(false) }
-    var hazardError by rememberSaveable { mutableStateOf<String?>(null) }
-    val ownState = writes?.own?.collectAsStateWithLifecycle()?.value
-    val canPostHazard = canPostHazard(ownState?.viewer, typedPostsGrant)
-    val canOfferHazardReport = writes != null && offersHazardReport(typedPosts, isTransit, arrived, canPostHazard)
-    val closeHazardReport = {
-        reportingHazard = false
-        pickedHazard = null
-        selectingOtherHazard = false
-        hazardNote = ""
-        hazardPointLat = null
-        hazardPointLon = null
-        hazardHeading = null
-        hazardUnavailable = null
-        hazardError = null
-    }
-    // A sign-out while the card is open keeps it, and its last step says why nothing can be sent.
-    val canKeepHazardReport = typedPosts && !isTransit && !arrived && writes != null
-    LaunchedEffect(canKeepHazardReport, guiding) {
-        if (!canKeepHazardReport || !guiding) {
-            closeHazardReport()
-            hazardPosting = false
-        }
-    }
-    LaunchedEffect(allowSpeedCameraHazards, allowPoliceHazards, pickedHazard) {
-        val current = pickedHazard ?: return@LaunchedEffect
-        if (!current.isAllowed(allowSpeedCameraHazards, allowPoliceHazards)) {
-            pickedHazard = null
-        }
-    }
-    val reportHazardUi =
-        if (canKeepHazardReport && reportingHazard && (hazardPoint != null || hazardUnavailable != null)) {
-            val allowedKinds = HazardKind.visibleFor(allowSpeedCameraHazards, allowPoliceHazards)
-            GuidanceHazardReportUi(
-                point = hazardPoint,
-                unavailable = hazardUnavailable,
-                heading = hazardHeading,
-                allowedKinds = allowedKinds,
-                picked = pickedHazard,
-                selectingOther = selectingOtherHazard,
-                note = hazardNote,
-                canPost = canPostHazard,
-                posting = hazardPosting,
-                postError = hazardError,
-                onPickKind = { kind ->
-                    hazardError = null
-                    if (kind == HazardKind.Other) {
-                        selectingOtherHazard = true
-                        pickedHazard = null
-                    } else {
-                        selectingOtherHazard = false
-                        hazardNote = ""
-                        pickedHazard = kind
-                    }
-                },
-                onNoteChange = {
-                    hazardError = null
-                    hazardNote = it
-                },
-                onConfirmOther = {
-                    val cleanNote = frozenTrim(hazardNote)
-                    if (cleanNote.isNotEmpty() && TypedDraft.Hazard(HazardKind.Other, hazardHeading, cleanNote).canPost()) {
-                        hazardError = null
-                        pickedHazard = HazardKind.Other
-                    }
-                },
-                onBackToPicker = {
-                    hazardError = null
-                    pickedHazard = null
-                },
-                onPost = post@{
-                    val picked = pickedHazard ?: return@post
-                    val pt = hazardPoint ?: return@post
-                    if (hazardPosting || !canPostHazard) return@post
-                    // The switches may have changed since the kind was picked (Settings on a second screen).
-                    if (!picked.isAllowed(allowSpeedCameraHazards, allowPoliceHazards)) {
-                        pickedHazard = null
-                        return@post
-                    }
-                    val draft = TypedDraft.Hazard(picked, hazardHeading, frozenTrim(hazardNote).ifEmpty { null })
-                    if (!draft.canPost()) {
-                        hazardError = "Check the hazard details and try again."
-                        return@post
-                    }
-                    hazardError = null
-                    hazardPosting = true
-                    writes.typedPost(hazardReportTarget(pt), draft) { built ->
-                        hazardPosting = false
-                        if (built) {
-                            closeHazardReport()
-                        } else {
-                            hazardError = "Could not post the hazard right now."
-                        }
-                    }
-                },
-                onDismiss = { if (!hazardPosting) closeHazardReport() },
-            )
-        } else {
-            null
-        }
+    val hazardHost =
+        rememberGuidanceHazardReport(
+            guiding = guiding,
+            isTransit = isTransit,
+            arrived = arrived,
+            writes = writes,
+            typedPosts = typedPosts,
+            typedPostsGrant = typedPostsGrant,
+            allowSpeedCameraHazards = allowSpeedCameraHazards,
+            allowPoliceHazards = allowPoliceHazards,
+            readSpot = { hazardSpot(open, trouble, directions.lastMeasuredFix()) },
+        )
     return GuidanceUi(
         directions = open,
         placeName = placeName,
@@ -644,36 +544,210 @@ internal fun rememberGuidance(
                     null
                 }
             },
-        onReportHazard =
-            if (canOfferHazardReport && reportHazardUi == null) {
-                {
-                    // Only a fresh measured position; otherwise the card says why it isn't possible now.
-                    when (val spot = hazardSpot(open, trouble, directions.lastMeasuredFix())) {
-                        is HazardSpot.At -> {
-                            hazardPointLat = spot.point.lat
-                            hazardPointLon = spot.point.lon
-                            hazardHeading = spot.heading
-                            hazardUnavailable = null
-                        }
+        onReportHazard = hazardHost.onOpen,
+        reportHazard = hazardHost.card,
+    )
+}
 
-                        is HazardSpot.Unavailable -> {
-                            hazardPointLat = null
-                            hazardPointLon = null
-                            hazardHeading = null
-                            hazardUnavailable = spot.reason
+data class GuidanceHazardReportHost(
+    val card: GuidanceHazardReportUi?,
+    val onOpen: (() -> Unit)?,
+)
+
+/**
+ * State and callbacks for the in-drive hazard report card: keeps the open step, coordinates,
+ * kind, note, and submission status across activity recreations.
+ */
+@Composable
+fun rememberGuidanceHazardReport(
+    guiding: Boolean,
+    isTransit: Boolean,
+    arrived: Boolean,
+    writes: WriteController?,
+    typedPosts: Boolean,
+    typedPostsGrant: TypedPostsGrant,
+    allowSpeedCameraHazards: Boolean,
+    allowPoliceHazards: Boolean,
+    readSpot: () -> HazardSpot,
+): GuidanceHazardReportHost {
+    var reportingHazard by rememberSaveable { mutableStateOf(false) }
+    var pickedHazard by rememberSaveable { mutableStateOf<HazardKind?>(null) }
+    var selectingOtherHazard by rememberSaveable { mutableStateOf(false) }
+    var hazardNote by rememberSaveable { mutableStateOf("") }
+    var hazardPointLat by rememberSaveable { mutableStateOf<Double?>(null) }
+    var hazardPointLon by rememberSaveable { mutableStateOf<Double?>(null) }
+    val hazardPoint =
+        if (hazardPointLat != null && hazardPointLon != null) {
+            geoPointOrNull(hazardPointLat!!, hazardPointLon!!)
+        } else {
+            null
+        }
+    var hazardHeading by rememberSaveable { mutableStateOf<Int?>(null) }
+    var hazardUnavailable by rememberSaveable { mutableStateOf<String?>(null) }
+    var hazardPostId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var hazardError by rememberSaveable { mutableStateOf<String?>(null) }
+    val ownState = writes?.own?.collectAsStateWithLifecycle()?.value
+    val hazardReportState = writes?.hazardReport?.collectAsStateWithLifecycle()?.value
+    val trackedHazardReport =
+        hazardPostId?.let { id ->
+            (hazardReportState?.takeIf { it.id == id } ?: writes?.hazardReport?.value?.takeIf { it.id == id })
+        }
+    val hazardPosting =
+        trackedHazardReport?.phase == HazardReportPhase.Sending ||
+            trackedHazardReport?.phase == HazardReportPhase.Sent
+    val canPostHazard = canPostHazard(ownState?.viewer, typedPostsGrant)
+    val canOfferHazardReport = writes != null && offersHazardReport(typedPosts, isTransit, arrived, canPostHazard)
+    val closeHazardReport = {
+        hazardPostId?.let { writes?.clearHazardReport(it) }
+        hazardPostId = null
+        reportingHazard = false
+        pickedHazard = null
+        selectingOtherHazard = false
+        hazardNote = ""
+        hazardPointLat = null
+        hazardPointLon = null
+        hazardHeading = null
+        hazardUnavailable = null
+        hazardError = null
+    }
+    // A sign-out while the card is open keeps it, and its last step says why nothing can be sent.
+    val canKeepHazardReport = typedPosts && !isTransit && !arrived && writes != null
+    LaunchedEffect(canKeepHazardReport, guiding) {
+        if (!canKeepHazardReport || !guiding) {
+            closeHazardReport()
+        }
+    }
+    LaunchedEffect(hazardPostId, hazardReportState, writes) {
+        val id = hazardPostId ?: return@LaunchedEffect
+        val tracked =
+            hazardReportState?.takeIf { it.id == id }
+                ?: writes?.hazardReport?.value?.takeIf { it.id == id }
+        if (tracked == null) {
+            hazardPostId = null
+            return@LaunchedEffect
+        }
+        when (tracked.phase) {
+            HazardReportPhase.Sending -> {}
+
+            HazardReportPhase.Sent -> {
+                writes?.clearHazardReport(id)
+                closeHazardReport()
+            }
+
+            HazardReportPhase.Failed -> {
+                writes?.clearHazardReport(id)
+                hazardPostId = null
+                hazardError = "Could not post the hazard right now."
+            }
+        }
+    }
+    LaunchedEffect(allowSpeedCameraHazards, allowPoliceHazards, pickedHazard, hazardPosting) {
+        val current = pickedHazard ?: return@LaunchedEffect
+        if (!hazardPosting && !current.isAllowed(allowSpeedCameraHazards, allowPoliceHazards)) {
+            pickedHazard = null
+        }
+    }
+    val reportHazardUi =
+        if (canKeepHazardReport && reportingHazard && (hazardPoint != null || hazardUnavailable != null)) {
+            val allowedKinds = HazardKind.visibleFor(allowSpeedCameraHazards, allowPoliceHazards)
+            GuidanceHazardReportUi(
+                point = hazardPoint,
+                unavailable = hazardUnavailable,
+                heading = hazardHeading,
+                allowedKinds = allowedKinds,
+                picked = pickedHazard,
+                selectingOther = selectingOtherHazard,
+                note = hazardNote,
+                canPost = canPostHazard,
+                posting = hazardPosting,
+                postError = hazardError,
+                onPickKind = { kind ->
+                    if (!hazardPosting && hazardPostId == null) {
+                        hazardError = null
+                        if (kind == HazardKind.Other) {
+                            selectingOtherHazard = true
+                            pickedHazard = null
+                        } else {
+                            selectingOtherHazard = false
+                            hazardNote = ""
+                            pickedHazard = kind
                         }
                     }
-                    pickedHazard = null
-                    selectingOtherHazard = false
-                    hazardNote = ""
+                },
+                onNoteChange = {
+                    if (!hazardPosting && hazardPostId == null) {
+                        hazardError = null
+                        hazardNote = it
+                    }
+                },
+                onConfirmOther = {
+                    if (!hazardPosting && hazardPostId == null) {
+                        val cleanNote = frozenTrim(hazardNote)
+                        if (cleanNote.isNotEmpty() && TypedDraft.Hazard(HazardKind.Other, hazardHeading, cleanNote).canPost()) {
+                            hazardError = null
+                            pickedHazard = HazardKind.Other
+                        }
+                    }
+                },
+                onBackToPicker = {
+                    if (!hazardPosting && hazardPostId == null) {
+                        hazardError = null
+                        pickedHazard = null
+                    }
+                },
+                onPost = post@{
+                    val picked = pickedHazard ?: return@post
+                    val pt = hazardPoint ?: return@post
+                    if (hazardPosting || hazardPostId != null || !canPostHazard) return@post
+                    // The switches may have changed since the kind was picked (Settings on a second screen).
+                    if (!picked.isAllowed(allowSpeedCameraHazards, allowPoliceHazards)) {
+                        pickedHazard = null
+                        return@post
+                    }
+                    val draft = TypedDraft.Hazard(picked, hazardHeading, frozenTrim(hazardNote).ifEmpty { null })
+                    if (!draft.canPost()) {
+                        hazardError = "Check the hazard details and try again."
+                        return@post
+                    }
                     hazardError = null
-                    reportingHazard = true
+                    hazardPostId = writes.submitHazardReport(hazardReportTarget(pt), draft)
+                },
+                onDismiss = { if (!hazardPosting && hazardPostId == null) closeHazardReport() },
+            )
+        } else {
+            null
+        }
+    val onOpen =
+        if (canOfferHazardReport && reportHazardUi == null) {
+            {
+                hazardPostId?.let { writes.clearHazardReport(it) }
+                hazardPostId = null
+                // Only a fresh measured position; otherwise the card says why it isn't possible now.
+                when (val spot = readSpot()) {
+                    is HazardSpot.At -> {
+                        hazardPointLat = spot.point.lat
+                        hazardPointLon = spot.point.lon
+                        hazardHeading = spot.heading
+                        hazardUnavailable = null
+                    }
+
+                    is HazardSpot.Unavailable -> {
+                        hazardPointLat = null
+                        hazardPointLon = null
+                        hazardHeading = null
+                        hazardUnavailable = spot.reason
+                    }
                 }
-            } else {
-                null
-            },
-        reportHazard = reportHazardUi,
-    )
+                pickedHazard = null
+                selectingOtherHazard = false
+                hazardNote = ""
+                hazardError = null
+                reportingHazard = true
+            }
+        } else {
+            null
+        }
+    return GuidanceHazardReportHost(card = reportHazardUi, onOpen = onOpen)
 }
 
 /** Supporting line on the guided tapped-place card ("Café · Napfgasse 4, 8001 Zürich · 180 m"). */
