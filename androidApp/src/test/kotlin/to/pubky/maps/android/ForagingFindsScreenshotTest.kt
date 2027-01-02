@@ -7,10 +7,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -25,6 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import to.pubky.maps.config.DistanceUnit
 import to.pubky.maps.config.MapDetail
 import to.pubky.maps.config.MapLayerChoice
 import to.pubky.maps.config.MapType
@@ -80,10 +83,11 @@ class ForagingFindsScreenshotTest {
     private var layers by mutableStateOf<MapLayersUi?>(null)
     private var missing by mutableStateOf<Set<ServicePart>>(emptySet())
     private var openedPlace: PlaceRef? = null
+    private var distanceUnit = DistanceUnit.Kilometres
 
     private fun show() {
         compose.setContent {
-            PubkyMapsTheme {
+            PubkyMapsTheme(distanceUnit = distanceUnit) {
                 PlaceholderMap(
                     placePage = placePage,
                     layers = layers,
@@ -118,10 +122,10 @@ class ForagingFindsScreenshotTest {
         seedCellWithFinds()
         show()
 
-        compose.onNodeWithText("Pubky finds (~1 km grid)").assertIsDisplayed()
-        compose.onNodeWithText("3 Pubky finds in 2 grid cells (~1 km) · Shown to about 1 km.").assertIsDisplayed()
+        compose.onNodeWithText("Finds on Pubky").assertIsDisplayed()
+        compose.onNodeWithText("3 finds in 2 areas of about 1\u00A0km, not the exact spot").assertIsDisplayed()
         compose.onNodeWithText("47.36° N, 8.55° E · 2 finds · Chanterelle").assertIsDisplayed()
-        compose.onNodeWithText("Share a find (~1 km grid)").assertIsEnabled()
+        compose.onNodeWithText("Share a find").assertIsEnabled()
 
         captureScreenRoboImage("screenshots/foraging-finds-phone-light.png")
 
@@ -130,8 +134,30 @@ class ForagingFindsScreenshotTest {
         assertEquals(PlaceSource.Map, openedPlace?.source)
 
         sharedFromSheet = false
-        compose.onNodeWithText("Share a find (~1 km grid)").performClick()
+        compose.onNodeWithText("Share a find").performClick()
         assertEquals(true, sharedFromSheet)
+    }
+
+    @Test
+    fun theSheetSaysItsAreasInPlainWordsAndInTheDistanceUnitOfSettings() {
+        seedCellWithFinds()
+        distanceUnit = DistanceUnit.MilesFeet
+        show()
+
+        compose.onNodeWithText("Forecast for an area about 6.8\u00A0mi across").assertIsDisplayed()
+        compose.onNodeWithText("3 finds in 2 areas of about 0.6\u00A0mi, not the exact spot").assertIsDisplayed()
+        compose
+            .onNodeWithText(
+                "Rain in the last 14 days: 42\u00A0mm, 14\u00A0mm of it in the last 5 days · " +
+                    "Last 7 days: average 14\u00A0°C, low 8\u00A0°C",
+            ).assertIsDisplayed()
+        compose
+            .onNodeWithText(
+                "These rules are for the middle of the surrounding forecast area (about 6.8\u00A0mi across); " +
+                    "another canton or country may start inside it.",
+            ).assertExists()
+        compose.onAllNodesWithText("grid", substring = true).assertCountEquals(0)
+        compose.onAllNodesWithText("~", substring = true).assertCountEquals(0)
     }
 
     @Test
@@ -151,9 +177,9 @@ class ForagingFindsScreenshotTest {
             )
         show()
 
-        compose.onNodeWithText("Move the map to pick a ~1 km square").assertIsDisplayed()
+        compose.onNodeWithText("Move the map to pick an area").assertIsDisplayed()
         compose.onNodeWithText("Foraging area · 47.39° N, 8.59° E").assertIsDisplayed()
-        compose.onNodeWithText("~1 km grid square · Shown to about 1 km").assertIsDisplayed()
+        compose.onNodeWithText("An area about 1\u00A0km across, not a find's exact spot").assertIsDisplayed()
         compose.onNodeWithText("Share here").assertIsEnabled()
         val mapBounds = compose.onNodeWithTag("map-root").fetchSemanticsNode().boundsInRoot
         val dotBounds = compose.onNodeWithTag(FORAGING_PICKER_DOT_TAG).fetchSemanticsNode().boundsInRoot
@@ -234,8 +260,8 @@ class ForagingFindsScreenshotTest {
         show()
 
         sharedFromSheet = false
-        compose.onNodeWithText("Share find (~1 km)").assertIsEnabled()
-        compose.onNodeWithText("Share find (~1 km)").performClick()
+        compose.onNodeWithText("Share a find").assertIsEnabled()
+        compose.onNodeWithText("Share a find").performClick()
         assertEquals(true, sharedFromSheet)
     }
 
@@ -248,10 +274,10 @@ class ForagingFindsScreenshotTest {
         show()
 
         compose.onNodeWithText("Foraging area · 47.36° N, 8.55° E").assertIsDisplayed()
-        compose.onNodeWithText("~1 km grid cell · Shown to about 1 km").assertIsDisplayed()
+        compose.onNodeWithText("An area about 1\u00A0km across, not a find's exact spot").assertIsDisplayed()
         compose.onNodeWithText("2 finds").assertIsDisplayed()
         compose.onNodeWithText("Reported here: Chanterelle").assertIsDisplayed()
-        compose.onNodeWithText("Open ~1 km grid cell").performClick()
+        compose.onNodeWithText("View place").performClick()
         assertEquals("geo:47.36,8.55", openedPlace?.uri)
     }
 
@@ -284,7 +310,7 @@ class ForagingFindsScreenshotTest {
         RuntimeEnvironment.setFontScale(2f)
         seedCellWithFinds()
         show()
-        compose.onNodeWithText("Pubky finds (~1 km grid)").assertIsDisplayed()
+        compose.onNodeWithText("Finds on Pubky").assertIsDisplayed()
         captureScreenRoboImage("screenshots/foraging-finds-large-font-phone-light.png")
     }
 

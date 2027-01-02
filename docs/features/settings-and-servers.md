@@ -250,7 +250,8 @@ system bars' icons, as Google Maps, CoMaps and OsmAnd let a dark phone keep a li
 miles and feet in the US, miles and yards in the UK, kilometres and metres elsewhere. **Miles** uses
 miles and yards when the phone's region does, else miles and feet. It sets search rows, place pages,
 the map's scale bar, route and leg summaries, turn steps, transit walk distances, guidance, voice
-prompts, street view step labels and track lengths and heights (heights in feet when Miles is active).
+prompts, street view step labels, track lengths and heights (heights in feet when Miles is active)
+and the sizes of areas on the Nature / Foraging sheet and its picker.
 
 The app draws its theme's background under every screen. Only the blank window before the settings
 file is read at start-up is in the phone's theme.
