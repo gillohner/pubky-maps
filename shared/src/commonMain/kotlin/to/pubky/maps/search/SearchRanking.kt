@@ -1621,17 +1621,31 @@ private val LANDMARK_SCHEMA_TYPES =
         "CollegeOrUniversity",
     )
 
-private val STOP_CATEGORY_VALUES: Map<String, Set<String>> =
-    buildMap {
-        putAll(TRANSIT_TAGS)
-        put("highway", TRANSIT_TAGS.getValue("highway") + "stop")
-        put("public_transport", setOf("platform", "stop_position", "stop_area", "pole", "station"))
-    }
+/**
+ * The values that name a `;` list as a stop, a specific stop or station before a general one.
+ * A list of its own, not [TRANSIT_TAGS]: `highway=stop` is a stop sign, `amenity` lists keep their
+ * first value (the fuel, charger and motorhome rules read it), and railway track types
+ * (`light_rail`, `subway`) and `aeroway` are no stops.
+ */
+private val STOP_CATEGORY_VALUES: List<Map<String, Set<String>>> =
+    listOf(
+        mapOf(
+            "highway" to setOf("bus_stop"),
+            "railway" to setOf("station", "halt", "tram_stop", "subway_entrance"),
+            "public_transport" to setOf("station"),
+        ),
+        mapOf(
+            "highway" to setOf("platform"),
+            "railway" to setOf("stop", "platform"),
+            "public_transport" to setOf("platform", "stop_position", "stop_area", "pole"),
+        ),
+    )
 
 /**
  * A short label for a place's OSM tag ("Museum", "Bus stop", "Street", "Bakery"; see [TAG_LABELS]).
- * A `;` list uses the first value that has a label, choosing a transit stop value before others so
- * `highway=crossing;bus_stop` is labelled `"Bus stop"` and folds with nearby same-name stops.
+ * A `;` list uses the first value that has a label, choosing a stop value ([STOP_CATEGORY_VALUES])
+ * before others so `highway=crossing;bus_stop` is labelled `"Bus stop"` and folds with nearby
+ * same-name stops.
  */
 internal fun categoryOf(
     key: String?,
@@ -1648,10 +1662,10 @@ internal fun categoryOf(
     val tokens = value.split(';').mapNotNull { it.trim().ifEmpty { null } }
     if (tokens.isEmpty()) return null
     if (isStreet) return "Street"
-    val stopValues = STOP_CATEGORY_VALUES[normalizedKey]
-    if (stopValues != null) {
+    for (stopValues in STOP_CATEGORY_VALUES) {
+        val values = stopValues[normalizedKey] ?: continue
         for (token in tokens) {
-            if (token.lowercase() in stopValues) {
+            if (token.lowercase() in values) {
                 categoryForSingleValue(normalizedKey, token)?.let { return it }
             }
         }

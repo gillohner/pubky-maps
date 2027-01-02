@@ -97,13 +97,10 @@ class CategoryLabelsTest {
         assertEquals("Bus stop", label("highway", "traffic_signals;bus_stop"))
         assertEquals("Bus stop", label("highway", "bus_stop;crossing"))
         assertEquals("Platform", label("highway", "crossing;platform"))
-        assertEquals("Stop", label("highway", "crossing;stop"))
         assertEquals("Tram stop", label("railway", "level_crossing;tram_stop"))
         assertEquals("Station", label("railway", "switch;station"))
         assertEquals("Platform", label("public_transport", "no;platform"))
         assertEquals("Stop position", label("public_transport", "stop_position;platform"))
-        assertEquals("Bus station", label("amenity", "parking;bus_station"))
-        assertEquals("Ferry terminal", label("amenity", "cafe;ferry_terminal"))
         assertEquals("Crossing", label("highway", "___;crossing"))
         assertEquals("Bus stop", label(" HIGHWAY ", "crossing;BUS_STOP"))
         assertEquals("Bakery", label("shop", "___;bakery"))
@@ -117,5 +114,41 @@ class CategoryLabelsTest {
         assertNull(label("place", "___"))
         assertNull(label("___", "yes"))
         assertNull(label(" BOUNDARY ", "administrative;bus_stop"))
+    }
+
+    @Test
+    fun aStopSignInASemicolonListIsNoTransitStop() {
+        // highway=stop is a stop sign: the road feature keeps its label, a bus stop at it is a bus stop.
+        assertEquals("Crossing", label("highway", "crossing;stop"))
+        assertEquals("Rest area", label("highway", "rest_area;stop"))
+        assertEquals("Bus stop", label("highway", "stop;bus_stop"))
+    }
+
+    @Test
+    fun anAmenitySemicolonListKeepsItsFirstValueOverAStationValue() {
+        // The fuel, charger and motorhome rules read an amenity list's first value.
+        assertEquals("Petrol station", label("amenity", "fuel;bus_station"))
+        assertEquals("Charging station", label("amenity", "charging_station;bus_station"))
+        assertEquals("Water point", label("amenity", "water_point;ferry_terminal"))
+        assertEquals("Parking", label("amenity", "parking;bus_station"))
+        assertEquals("Café", label("amenity", "cafe;ferry_terminal"))
+    }
+
+    @Test
+    fun railwayTrackTypesInASemicolonListAreNoStops() {
+        assertEquals("Rail", label("railway", "rail;light_rail"))
+        assertEquals("Level crossing", label("railway", "level_crossing;subway"))
+        assertEquals("Disused", label("railway", "disused;funicular"))
+        assertEquals("Level crossing", label("railway", "level_crossing;monorail"))
+    }
+
+    @Test
+    fun aSpecificStopValueWinsOverAGeneralOneInASemicolonList() {
+        assertEquals("Bus stop", label("highway", "platform;bus_stop"))
+        assertEquals("Bus stop", label("highway", "crossing;platform;bus_stop"))
+        assertEquals("Tram stop", label("railway", "level_crossing;stop;tram_stop"))
+        assertEquals("Station", label("public_transport", "no;stop_area;station"))
+        // Two general values: the first one names the list.
+        assertEquals("Stop position", label("public_transport", "stop_position;platform"))
     }
 }
