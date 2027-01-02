@@ -460,4 +460,77 @@ class OsmSiteServicesTest {
         assertNull(osmSiteKindOfCardCategory("amenity/cafe"))
         assertNull(osmSiteKindOfCardCategory(null))
     }
+
+    @Test
+    fun laundryOnlyShowsNoteWritesNothingUntouchedAndLeavesLaundryIntactAfterAnswer() {
+        val baseTags =
+            mapOf(
+                "tourism" to "camp_site",
+                "name" to "Karura Camp",
+                "laundry" to "yes",
+            )
+        val initial = OsmPlaceFormState.fromOsmTags(baseTags)
+        assertNull(initial.services[OsmSiteService.Laundry])
+        assertEquals("On OpenStreetMap: laundry=yes", osmSiteServiceNote(baseTags, OsmSiteService.Laundry))
+
+        // Untouched form produces no diff at all.
+        val (untouchedPatch, untouchedChanges) = buildOsmPlaceDiff(baseTags, initial)
+        assertTrue(untouchedPatch.isEmpty)
+        assertTrue(untouchedChanges.isEmpty())
+
+        // Answering No writes washing_machine=no only, leaving laundry=yes untouched.
+        val answered = initial.copy(services = initial.services + (OsmSiteService.Laundry to false))
+        val (patch, changes) = buildOsmPlaceDiff(baseTags, answered)
+        assertEquals(mapOf("washing_machine" to "no"), patch.setTags)
+        assertTrue(patch.removeTags.isEmpty())
+        assertEquals(mapOf<String, String?>("washing_machine" to null), patch.expectedOld)
+        assertEquals(
+            listOf(OsmEditChange("washing_machine", "Washing machine", "Not set", "No")),
+            changes,
+        )
+        assertEquals("yes", patch.applyTo(baseTags)["laundry"])
+        assertEquals("no", patch.applyTo(baseTags)["washing_machine"])
+
+        // When washing_machine is already set, laundry is not shown; unmapped washing_machine wins.
+        assertNull(osmSiteServiceNote(baseTags + ("washing_machine" to "yes"), OsmSiteService.Laundry))
+        assertEquals(
+            "On OpenStreetMap: customers",
+            osmSiteServiceNote(baseTags + ("washing_machine" to "customers"), OsmSiteService.Laundry),
+        )
+    }
+
+    @Test
+    fun chargeAndDumpSubtagsShowNoteWhenMainTagUnsetAndStayUntouchedAfterAnswer() {
+        val baseTags =
+            mapOf(
+                "tourism" to "caravan_site",
+                "charge" to "15 EUR",
+                "sanitary_dump_station:grey_water" to "yes",
+                "sanitary_dump_station:chemical_toilet" to "no",
+            )
+        assertEquals("On OpenStreetMap: charge=15 EUR", osmSiteServiceNote(baseTags, OsmSiteService.Fee))
+        assertEquals(
+            "On OpenStreetMap: sanitary_dump_station:grey_water=yes, sanitary_dump_station:chemical_toilet=no",
+            osmSiteServiceNote(baseTags, OsmSiteService.Dump),
+        )
+
+        val initial = OsmPlaceFormState.fromOsmTags(baseTags)
+        assertTrue(buildOsmPlaceDiff(baseTags, initial).first.isEmpty)
+
+        val answered =
+            initial.copy(
+                services = mapOf(OsmSiteService.Fee to true, OsmSiteService.Dump to true),
+            )
+        val (patch, _) = buildOsmPlaceDiff(baseTags, answered)
+        assertEquals(mapOf("fee" to "yes", "sanitary_dump_station" to "yes"), patch.setTags)
+        assertTrue(patch.removeTags.isEmpty())
+        val applied = patch.applyTo(baseTags)
+        assertEquals("15 EUR", applied["charge"])
+        assertEquals("yes", applied["sanitary_dump_station:grey_water"])
+        assertEquals("no", applied["sanitary_dump_station:chemical_toilet"])
+
+        // Main tag suppresses the related-tag note.
+        assertNull(osmSiteServiceNote(baseTags + ("fee" to "no"), OsmSiteService.Fee))
+        assertNull(osmSiteServiceNote(baseTags + ("sanitary_dump_station" to "yes"), OsmSiteService.Dump))
+    }
 }

@@ -99,8 +99,11 @@ works without an OpenStreetMap account.
   other filters (and the place page shows your update right away with **"The map updates later."**).
   When correcting an existing place, any other OpenStreetMap tag value (such as a specific fee or
   plug) shows below the row as **`On OpenStreetMap: …`** and stays untouched unless you pick
-  **Yes** or **No**. In **Add a missing place**, your answers stay when you change the place type,
-  but only the rows the chosen type asks are sent.
+  **Yes** or **No**. When the row's own tag is unset, a related tag (`laundry` for
+  **Washing machine**, `charge` for **Fee**, `sanitary_dump_station:grey_water` or
+  `sanitary_dump_station:chemical_toilet` for **Dump station**) shows there too and always stays
+  untouched—picking **Yes** or **No** writes only the row's own tag. In **Add a missing place**,
+  your answers stay when you change the place type, but only the rows the chosen type asks are sent.
 - **From the Overnight view:** on the page of a point picked with **Add a spot**
   ([Search](search.md)), **Add a missing place** lists **Camp site**, **Caravan site** and
   **Parking** first. Choosing **Parking** there answers **Motorhomes allowed** with **Yes**, so the

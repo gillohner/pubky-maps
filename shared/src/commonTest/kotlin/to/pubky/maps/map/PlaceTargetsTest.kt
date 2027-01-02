@@ -285,5 +285,13 @@ class PlaceTargetsTest {
 
         val cafe = PlaceRef(node.url, "Café Lima", schober, node, PlaceSource.Map, category = "Café")
         assertNull(PlacePageState(cafe).osmEditTarget?.siteKind)
+
+        // Semicolon-separated category on a bookmark opened offline (no card or osmFacts yet).
+        val offlineCaravanBookmark =
+            PlaceRef(node.url, "Aire Mixed", schober, node, PlaceSource.Pinakes, category = "tourism/caravan_site;camp_site")
+        assertEquals(OsmSiteKind.CaravanSite, PlacePageState(offlineCaravanBookmark).osmEditTarget?.siteKind)
+        val offlineParkingBookmark =
+            PlaceRef(node.url, "Park & Dump", schober, node, PlaceSource.Pinakes, category = "amenity/parking;toilets")
+        assertEquals(OsmSiteKind.Parking, PlacePageState(offlineParkingBookmark).osmEditTarget?.siteKind)
     }
 }

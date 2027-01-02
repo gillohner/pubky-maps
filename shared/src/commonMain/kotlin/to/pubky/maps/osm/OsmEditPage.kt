@@ -486,7 +486,9 @@ fun yesNoChipTag(
 /**
  * Shared **Services** section for caravan sites, camp sites, and car parks, used by both
  * [OsmAddPlacePage] and [OsmEditPage]. When [baseTags] is provided, unmapped OpenStreetMap tag
- * values are displayed below each row so mappers see them before replacing them.
+ * values and unset-row related tags (`laundry`, `charge`, `sanitary_dump_station:grey_water`,
+ * `sanitary_dump_station:chemical_toilet`) are displayed below each row via [osmSiteServiceNote]
+ * so mappers see them before answering.
  */
 @Composable
 internal fun OsmSiteServicesSection(
@@ -509,7 +511,7 @@ internal fun OsmSiteServicesSection(
                 answer = answers[service],
                 enabled = enabled,
                 onAnswer = { answer -> onAnswer(service, answer) },
-                note = unmappedChipOsmValue(baseTags, service.osmKey)?.let { "On OpenStreetMap: $it" },
+                note = osmSiteServiceNote(baseTags, service),
             )
         }
     }

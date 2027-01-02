@@ -1089,6 +1089,70 @@ class OsmEditPageTest {
         assertEquals(mapOf("shower" to "yes", "fee" to "no"), submitted.patch.setTags)
         assertFalse("motorhome" in submitted.patch.setTags)
     }
+
+    @Test
+    fun relatedServiceTagsShowNoteLeaveReviewDisabledAndStayUntouchedWhenAnsweringMainKey() {
+        val campTarget =
+            OsmEditTarget(
+                OsmId(OsmType.Node, 911),
+                "Karura Camp",
+                GeoPoint(-1.251, 36.832),
+                OsmSiteKind.CampSite,
+            )
+        val snapshot =
+            OsmElementSnapshot(
+                osm = campTarget.osm,
+                version = 3,
+                latText = "-1.251",
+                lonText = "36.832",
+                tags =
+                    mapOf(
+                        "tourism" to "camp_site",
+                        "name" to "Karura Camp",
+                        "laundry" to "yes",
+                        "charge" to "15 EUR",
+                        "sanitary_dump_station:grey_water" to "yes",
+                    ),
+            )
+        val fake = FakeEdits(OsmEditFetchResult.Loaded(snapshot), OsmEditAnswer.Sent(4, emptyMap()))
+        val outbox = MemoryEditOutbox()
+        val controller = OsmEditController(fake, CoroutineScope(Dispatchers.Unconfined), outbox, io = Dispatchers.Unconfined)
+
+        compose.setContent {
+            PubkyMapsTheme {
+                OsmEditRoute(
+                    osmEdits = controller,
+                    target = campTarget,
+                    onClose = {},
+                    onOpenOsmAccount = {},
+                    osmAccount = signedInUi(),
+                )
+            }
+        }
+
+        compose.onNodeWithText("On OpenStreetMap: laundry=yes").performScrollTo().assertExists()
+        compose.onNodeWithText("On OpenStreetMap: charge=15 EUR").performScrollTo().assertExists()
+        compose.onNodeWithText("On OpenStreetMap: sanitary_dump_station:grey_water=yes").performScrollTo().assertExists()
+        compose.onNodeWithTag(yesNoChipTag("Washing machine", true)).performScrollTo().assertIsNotSelected()
+        compose.onNodeWithTag(yesNoChipTag("Washing machine", false)).performScrollTo().assertIsNotSelected()
+        compose.onNodeWithText("Review").assertIsNotEnabled()
+
+        compose.onNodeWithTag(yesNoChipTag("Washing machine", false)).performScrollTo().performClick()
+        compose.onNodeWithText("Review").assertIsEnabled().performClick()
+        compose.onNodeWithText("Washing machine").assertExists()
+        compose.onNodeWithText("Before: Not set").assertExists()
+        compose.onNodeWithText("After: No").assertExists()
+
+        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        compose.onNodeWithText("Thank you, your edit is on OpenStreetMap").assertExists()
+
+        val submitted = fake.submitted.single()
+        assertEquals(mapOf("washing_machine" to "no"), submitted.patch.setTags)
+        assertTrue(submitted.patch.removeTags.isEmpty())
+        val updated = submitted.patch.applyTo(snapshot.tags)
+        assertEquals("yes", updated["laundry"])
+        assertEquals("no", updated["washing_machine"])
+    }
 }
 
 /**

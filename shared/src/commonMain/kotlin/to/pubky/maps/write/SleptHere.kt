@@ -176,8 +176,8 @@ fun PlacePageState.overnightSiteKind(): OsmSiteKind? {
     }
     return place.category
         ?.trim()
-        ?.lowercase()
-        ?.let { OVERNIGHT_STAY_PLACE_LABELS[it] }
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { raw -> osmSiteKindOfCardCategory(raw) ?: OVERNIGHT_STAY_PLACE_LABELS[raw.lowercase()] }
 }
 
 /** Returns true when [PlacePageState] is a motorhome site, campsite or car park of a map or a card. */

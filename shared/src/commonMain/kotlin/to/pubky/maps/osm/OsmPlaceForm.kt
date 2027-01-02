@@ -184,6 +184,34 @@ internal fun unmappedChipOsmValue(
     return if (mapped) null else raw
 }
 
+private fun relatedOsmServiceKeys(service: OsmSiteService): List<String> =
+    when (service) {
+        OsmSiteService.Laundry -> listOf("laundry")
+        OsmSiteService.Fee -> listOf("charge")
+        OsmSiteService.Dump -> listOf("sanitary_dump_station:grey_water", "sanitary_dump_station:chemical_toilet")
+        else -> emptyList()
+    }
+
+/**
+ * Returns the `"On OpenStreetMap: …"` note for [service] when [baseTags] holds an unmapped value on
+ * [OsmSiteService.osmKey] or, if [OsmSiteService.osmKey] is unset, a related tag that affects how
+ * the app reads that service (`laundry`, `charge`, `sanitary_dump_station:grey_water`,
+ * `sanitary_dump_station:chemical_toilet`).
+ */
+internal fun osmSiteServiceNote(
+    baseTags: Map<String, String>?,
+    service: OsmSiteService,
+): String? {
+    baseTags ?: return null
+    if (rawTag(baseTags, service.osmKey) != null) {
+        return unmappedChipOsmValue(baseTags, service.osmKey)?.let { "On OpenStreetMap: $it" }
+    }
+    val related =
+        relatedOsmServiceKeys(service)
+            .mapNotNull { key -> rawTag(baseTags, key)?.let { "$key=$it" } }
+    return if (related.isEmpty()) null else "On OpenStreetMap: ${related.joinToString(", ")}"
+}
+
 /** Computes the [OsmEditPatch] and human-readable [OsmEditChange] list from [baseTags] and [form]. */
 fun buildOsmPlaceDiff(
     baseTags: Map<String, String>?,
