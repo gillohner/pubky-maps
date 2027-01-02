@@ -110,7 +110,10 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    (a fuel price's age, currency fuel prices, EV/CEE plugs, power hookups, fees, Mangrove's
    rating, a photo's credit, a post's kind and relative age, a condition's time), the dot stays at
    the end of a line, so no line starts with "·", and numbers stay with their units (`km`, `m`,
-   `mi`, `ft`, `yd`, `min`, `h`, `kW`/`kw`, `A`, `V`, `W`, `kr`, ISO currency codes).
+   `mi`, `ft`, `yd`, `min`, `h`, `day`/`days`, `kW`, `kWh`, `VA`, `kVA`, `VAC`, `VDC`, `Hz`, `amp`, `volt` in any case,
+   `A`, `V`, `W`, `kr`, and the ISO 4217 currency codes such as `EUR` or `JPY`). Other capitals
+   after a number keep a normal space: a plug or fuel name ("Type 2 CCS", "2 LPG pumps") or a
+   month in a raw OSM value ("15 MAI 2026").
    An event's line says when it is in place of what it is, as its row in
    [search](search.md#events) does: "Today, 19:00–22:00 · 850 m", in the zone its card names (else
    the place's own clock, else the phone's). When opened from search or recent searches, it keeps
