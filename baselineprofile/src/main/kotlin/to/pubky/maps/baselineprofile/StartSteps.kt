@@ -103,8 +103,9 @@ private const val MAP_DRAWN = "map drawn"
 private const val FULLY_DRAWN_LOG_TAG = "ActivityTaskManager"
 private const val FULLY_DRAWN = "Fully drawn $PACKAGE/"
 
-// The CI emulator draws with a software GPU and fetches the style and tiles over the network.
-private const val MAP_DRAWN_WAIT_MS = 60_000L
+// The CI emulator draws with a software GPU (SwiftShader can stall nearly 30 s on a frame) and
+// fetches the style and tiles over adb reverse.
+private const val MAP_DRAWN_WAIT_MS = 90_000L
 private const val POLL_MS = 500L
 private const val LABEL_POLL_MS = 250L
 private const val STALE_TRIES = 3

@@ -595,8 +595,10 @@ times on the API 35 emulator, with animations on:
 `./gradlew --offline :baselineprofile:connectedDirectBenchmarkReleaseAndroidTest` for the selected
 `FrameTimingBenchmark` paths (all of `FrameTimingBenchmark` when `--part` is omitted), and hands
 the result file to `scripts/ci/frame_timing.py` with `--expect` so missing paths (including paths
-without a baseline) fail with exit 2. The helpers it shares with the generator and `StartupBenchmark`
-are in `baselineprofile/.../StartSteps.kt`.
+without a baseline) fail with exit 2. The helpers it shares with the generator and `StartupBenchmark` are in
+`baselineprofile/.../StartSteps.kt` (including a 90 s `waitForMapDrawn` budget for cold software
+renders); `offline_fixture_server.py` keeps `HTTP/1.1` connections open over `adb reverse` with a
+64-connection listen backlog (`scripts/ci/offline-fixture-server-check.py`).
 
 Both `frame-timing` (on the `benchmarkRelease` APK) and `update-apks` (on `old.apk`) fail if any
 method in the shrunk APK uses more than 256 registers (`scripts/ci/dex-registers.py`, checked by

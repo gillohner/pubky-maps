@@ -26,6 +26,8 @@ Format and how to add one: [README](README.md).
 
 ## Emulator tests
 
+- 2027-01-02 **`scripts/ci/offline_fixture_server.py` speaks `HTTP/1.1` keep-alive (`request_queue_size = 64`, `daemon_threads = True`, lock-guarded request logging, `try`/`finally` `open_tiles`, and ignored client disconnects) and `StartSteps.kt` waits 90 s (`MAP_DRAWN_WAIT_MS`) for `map drawn`.** Under `HTTP/1.0`, closing the host TCP socket right after sending each response caused `adbd` (`adb reverse`) to hit its 1 s socket-flush timeout (`timeout expired while flushing socket, closing`) while the app paused during GC or SwiftShader work, failing tile `14/8581/5737` with `io: Peer disconnected` (`ureq/3.3.0`) so MapLibre never went `Idle`, while a `28.8 s` SwiftShader stall in `streetViewDrag` left too little margin inside `60 s`. (`scripts/ci/offline-fixture-server-check.py` holds this in the `build` job.)
+
 - 2026-12-26 **DNS-wait and benchmark logcat captures (`scripts/ci/emulator-suite.sh`, `scripts/ci/emulator-smoke.sh`, `scripts/ci/benchmark-run.sh`, and `scripts/ci/anr-lib.sh`) check `timeout 5 adb get-state` before running `timeout 30 adb logcat -d`.** Calling `adb logcat -d` with no emulator attached blocks indefinitely on `- waiting for device -` instead of returning an error, which stalled host tests (`scripts/ci/emulator-smoke-check.py` now isolates `/tmp/smoke` and stubs `adb` across suite checks too) and can hang CI recovery after a lost emulator.
 
 - 2026-11-25 **Emulator tests run on API 35 `google_apis` x86_64 with a cached AVD snapshot and the `pixel_6` profile; "map drawn" means at least 40 colours and no colour above 90 % in the screen centre.** A blank or failed map is one flat colour, and the profile matches a real phone.

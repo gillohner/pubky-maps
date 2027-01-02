@@ -18,6 +18,7 @@ requests were open at once, an Overpass query).
 
 Usage: offline_fixture_server.py <port> <request log>
 """
+import contextlib
 import json
 import math
 import re
@@ -29,17 +30,11 @@ import urllib.parse
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-port = int(sys.argv[1])
-log_path = sys.argv[2]
-lock = threading.Lock()
-open_tiles = 0
-release = 1
-
 WATER = {"/light.json": ("#f2efe9", "#3c78d8"), "/dark.json": ("#2b2d31", "#1c4587")}
 STYLE_CACHE = {"/light.json": "max-age=0", "/dark.json": "max-age=0, must-revalidate"}
 
 
-def style(background: str, water: str) -> dict:
+def style(background: str, water: str, port: int) -> dict:
     return {
         "version": 8,
         "sources": {"fixture": {"type": "vector", "url": f"http://127.0.0.1:{port}/source.json"}},
@@ -190,44 +185,87 @@ def overpass_answer(query: str) -> bytes:
     return ("\n".join(rows) + "\n").encode()
 
 
+class FixtureServer(ThreadingHTTPServer):
+    """HTTP/1.1 multi-threaded fixture server with ample backlog and silent client-disconnect handling."""
+
+    daemon_threads = True
+    request_queue_size = 64
+
+    def __init__(self, server_address: tuple[str, int], handler_class: type[BaseHTTPRequestHandler], log_path: str) -> None:
+        self.log_path = log_path
+        self.state_lock = threading.Lock()
+        self.log_lock = threading.Lock()
+        self.open_tiles = 0
+        self.release = 1
+        super().__init__(server_address, handler_class)
+        self.port = self.server_address[1]
+
+    def handle_error(self, request, client_address) -> None:
+        _, exc, _ = sys.exc_info()
+        if isinstance(exc, ConnectionError):
+            return
+        super().handle_error(request, client_address)
+
+
 class Handler(BaseHTTPRequestHandler):
+    # Keep HTTP/1.1 connections open so adb reverse does not tear down an unread response on adbd's
+    # 1 s close-flush timeout while the emulator app pauses in GC or SwiftShader.
+    protocol_version = "HTTP/1.1"
+
     def log_line(self, extra: dict) -> None:
-        with open(log_path, "a", encoding="utf-8") as log:
-            log.write(json.dumps({"path": self.path, "ua": self.headers.get("User-Agent", ""), **extra}) + "\n")
+        line = json.dumps({"path": self.path, "ua": self.headers.get("User-Agent", ""), **extra}) + "\n"
+        with self.server.log_lock:
+            with open(self.server.log_path, "a", encoding="utf-8") as log:
+                log.write(line)
 
     def send(self, status: int, body: bytes, content_type: str, max_age: int = 86400, cache: str = "") -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", cache or f"max-age={max_age}")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", cache or f"max-age={max_age}")
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+            self.wfile.flush()
+        except ConnectionError:
+            self.close_connection = True
 
     def do_GET(self):  # noqa: N802 (http.server's name)
-        global open_tiles, release
+        srv: FixtureServer = self.server
         if self.path in WATER:
             self.log_line({})
-            self.send(200, json.dumps(style(*WATER[self.path])).encode(), "application/json", cache=STYLE_CACHE[self.path])
+            self.send(
+                200,
+                json.dumps(style(*WATER[self.path], srv.port)).encode(),
+                "application/json",
+                cache=STYLE_CACHE[self.path],
+            )
         elif self.path == "/source.json":
-            self.log_line({"release": release})
+            with srv.state_lock:
+                rel = srv.release
+            self.log_line({"release": rel})
             tilejson = {
                 "tilejson": "3.0.0",
-                "tiles": [f"http://127.0.0.1:{port}/tiles/{release}/{{z}}/{{x}}/{{y}}.pbf"],
+                "tiles": [f"http://127.0.0.1:{srv.port}/tiles/{rel}/{{z}}/{{x}}/{{y}}.pbf"],
                 "minzoom": 0,
                 "maxzoom": 14,
             }
             self.send(200, json.dumps(tilejson).encode(), "application/json", max_age=0)
         elif self.path.startswith("/release/"):
-            release = int(self.path.rsplit("/", 1)[1])
+            with srv.state_lock:
+                srv.release = int(self.path.rsplit("/", 1)[1])
             self.send(200, b"", "text/plain")
         elif self.path.startswith("/tiles/"):
-            with lock:
-                open_tiles += 1
-                at_once = open_tiles
-            self.log_line({"open": at_once})
-            time.sleep(0.3)
-            with lock:
-                open_tiles -= 1
+            with srv.state_lock:
+                srv.open_tiles += 1
+                at_once = srv.open_tiles
+            try:
+                self.log_line({"open": at_once})
+                time.sleep(0.3)
+            finally:
+                with srv.state_lock:
+                    srv.open_tiles -= 1
             parts = self.path.split("?")[0].removesuffix(".pbf").split("/")
             body = TILE
             if len(parts) == 6 and parts[3] == "14":
@@ -241,7 +279,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send(404, b"", "text/plain")
 
     def do_POST(self):  # noqa: N802 (http.server's name)
-        body = self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode()
+        length = 0
+        with contextlib.suppress(ValueError):
+            length = max(0, int(self.headers.get("Content-Length") or 0))
+        body = self.rfile.read(length).decode() if length else ""
         if self.path == "/overpass":
             query = urllib.parse.parse_qs(body).get("data", [""])[0]
             self.log_line({"query": query})
@@ -254,4 +295,13 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+def main(argv: list[str] | None = None) -> None:
+    args = sys.argv[1:] if argv is None else argv
+    port = int(args[0])
+    log_path = args[1]
+    with FixtureServer(("127.0.0.1", port), Handler, log_path) as server:
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

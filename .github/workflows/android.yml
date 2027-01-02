@@ -156,6 +156,7 @@ jobs:
           python3 -I scripts/ci/place-routes-check.py
           python3 -I scripts/ci/emulator-place-check.py
           python3 -I scripts/ci/emulator-offline-check.py
+          python3 -I scripts/ci/offline-fixture-server-check.py
           python3 -I scripts/ci/page-pull-check.py
           python3 -I scripts/ci/foraging-view-check.py
           python3 -I scripts/ci/start-time-check.py
