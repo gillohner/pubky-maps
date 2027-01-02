@@ -275,7 +275,10 @@ With Android's animations removed the sheet stands at each stop on the frame aft
     Tripadvisor**, or **Search on Google Maps** (never shown as an exact match, and omitted when the
     place has no name). No ratings, prices or review texts are read from those sites; nothing is sent
     before a tap; links carry no affiliate codes; and each site can be switched off in Settings →
-    [Open in other apps](settings-and-servers.md#open-in-other-apps).
+    [Open in other apps](settings-and-servers.md#open-in-other-apps). At large fonts on a narrow
+    screen, when a word would break beside the rows' icons ("Search on Tripadvis" / "or"), the
+    rows of "Look it up on" drop their icons together and stay aligned; "Also on" does the same. A
+    word too long for the whole row ("Booking.com" on a 200 dp split screen) breaks where it must.
 12. **Reviews from Mangrove**, read-only when open reviews exist for the place on
     [Mangrove](https://mangrove.reviews): average 5-star rating and review count, up to three cards
     at first (**Show all N reviews** opens the rest in place), each showing reviewer name (or

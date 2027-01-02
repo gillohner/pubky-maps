@@ -168,6 +168,7 @@ import to.pubky.maps.ui.keepFactSeparators
 import to.pubky.maps.ui.keepUnitSpaces
 import to.pubky.maps.ui.rememberLongestWordWidthPx
 import to.pubky.maps.ui.rememberSafeLinkOpener
+import to.pubky.maps.ui.rememberWordWidthsPx
 import to.pubky.maps.ui.successColor
 import to.pubky.maps.ui.unbrokenFact
 import to.pubky.maps.write.OwnPlace
@@ -2012,25 +2013,59 @@ private fun DetailRow(
     clickLabel: String? = null,
     modifier: Modifier = Modifier,
     role: Role? = null,
+    /**
+     * The labels of this row's section ("Search on Tripadvisor", "Search on Google Maps"): at large fonts on
+     * a narrow screen, when a word of one of them would break beside the decorative icon ("Tripadvis" /
+     * "or") but fits the whole row, every row of the section gives the icon's room to its text, so the
+     * rows stay aligned, as the coordinates row drops its pin. A word too long for the whole row
+     * ("Booking.com" at 200 dp) breaks either way and does not decide. Empty for rows whose text can be a web
+     * address, an email or a fact: an address breaks at its slashes and dots, which the measure of whole
+     * words does not see, so those rows keep their icon.
+     */
+    iconStepsAsideFor: List<String> = emptyList(),
     onClick: (() -> Unit)? = null,
 ) {
-    Row(
+    val style = MaterialTheme.typography.bodyLarge
+    val wordWidthsPx = rememberWordWidthsPx(iconStepsAsideFor.map { it to style })
+    Layout(
+        contents =
+            listOf(
+                { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                {
+                    Text(
+                        text,
+                        style = style,
+                        color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    )
+                },
+            ),
         modifier =
             modifier
                 .fillMaxWidth()
                 .heightIn(min = TouchTarget)
                 .then(if (onClick != null) Modifier.clickable(onClickLabel = clickLabel, role = role, onClick = onClick) else Modifier)
                 .padding(horizontal = Space.lg, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(Space.lg))
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f, fill = false),
-        )
+    ) { (iconParts, textParts), constraints ->
+        val iconPlaceable = iconParts.single().measure(Constraints())
+        val iconAndGap = iconPlaceable.width + Space.lg.roundToPx()
+        val textMeasurable = textParts.single()
+        val width =
+            if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                constraints.constrainWidth(iconAndGap + textMeasurable.maxIntrinsicWidth(Constraints.Infinity))
+            }
+        val besideWidth = (width - iconAndGap).coerceAtLeast(0)
+        val showIcon = wordWidthsPx.none { it in (besideWidth + 1)..width }
+        val textPlaceable = textMeasurable.measure(Constraints(maxWidth = if (showIcon) besideWidth else width))
+        val height = constraints.constrainHeight(maxOf(if (showIcon) iconPlaceable.height else 0, textPlaceable.height))
+        layout(width, height) {
+            if (showIcon) iconPlaceable.placeRelative(0, Alignment.CenterVertically.align(iconPlaceable.height, height))
+            textPlaceable.placeRelative(
+                if (showIcon) iconAndGap else 0,
+                Alignment.CenterVertically.align(textPlaceable.height, height),
+            )
+        }
     }
 }
 
@@ -3186,6 +3221,7 @@ private fun AlsoOnSection(
 ) {
     Column {
         SectionTitle("Also on")
+        val labels = links.map { it.site }
         links.forEach { link ->
             DetailRow(
                 icon = AppIcons.OpenInNew,
@@ -3193,6 +3229,7 @@ private fun AlsoOnSection(
                 clickLabel = "Open ${link.site}",
                 role = Role.Button,
                 onClick = { actions.onOpenLink(link.uri) },
+                iconStepsAsideFor = labels,
             )
         }
     }
@@ -3205,6 +3242,7 @@ private fun LookUpSection(
 ) {
     Column {
         SectionTitle("Look it up on")
+        val labels = links.map { it.label }
         links.forEach { link ->
             DetailRow(
                 icon = if (link.isExactMatch) AppIcons.OpenInNew else AppIcons.Search,
@@ -3212,6 +3250,7 @@ private fun LookUpSection(
                 clickLabel = link.clickLabel,
                 role = Role.Button,
                 onClick = { onOpenLink(link.url) },
+                iconStepsAsideFor = labels,
             )
         }
     }

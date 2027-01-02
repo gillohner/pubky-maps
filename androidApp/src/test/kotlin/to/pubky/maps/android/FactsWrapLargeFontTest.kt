@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -593,6 +594,88 @@ class FactsWrapLargeFontTest {
         assertTrue("in RTL at 200 dp Copied sits below", top("Copied") >= bottom("52.5163, 13.3777"))
         assertTrue("in RTL Copied aligns to the trailing left edge", bounds("Copied").left <= bounds("52.5163, 13.3777").left + 0.5f)
         assertCoordinatesNotBroken("52.5163, 13.3777", setOf("52.5163, 13.3777", "52.5163,", "13.3777"), 200)
+    }
+
+    /**
+     * The "Look it up on" rows ("Search on Tripadvisor", "Search on Booking.com")
+     * keep every word whole from a 200 dp split screen to a 412 dp phone: where a word would not fit
+     * beside the row's icon, the icon steps aside, as the coordinates row's pin does. Where it fits, the
+     * icon stays, and the rows of the section start at the same edge. Only a word wider than the whole
+     * row may break.
+     */
+    @Test
+    fun thePlacePagesLookUpRowsBreakNoWordInTheMiddle() {
+        fun pageOf(category: String): PlacePageState =
+            PlacePageState(
+                place =
+                    PlaceRef(
+                        uri = "https://www.openstreetmap.org/node/3",
+                        name = "Hotel Adlon",
+                        point = GeoPoint(52.5163, 13.3777),
+                        osm = OsmId(OsmType.Node, 3),
+                        source = PlaceSource.Map,
+                        category = category,
+                    ),
+                loading = emptySet(),
+            )
+        val context =
+            PlacePageContext(
+                now = LocalDateTime(LocalDate.parse("2026-11-25"), LocalTime(12, 0)),
+                nowMillis = 1_795_608_000_000,
+                timeZone = TimeZone.UTC,
+                language = "en",
+                distance = null,
+                provider = null,
+            )
+        val actions =
+            PlacePageActions(onClose = {}, onShare = null, openIn = emptyList(), onOpenIn = {}, onOpenLink = {}, onLoadMorePosts = {})
+        var shownPage by mutableStateOf(pageOf("Monument"))
+        show { PlaceSections(shownPage, context, actions) }
+        val rows = listOf("Search on Tripadvisor", "Search on Google Maps")
+        compose.runOnUiThread { width = 412 }
+        compose.waitForIdle()
+        val phoneLeft = bounds("Search on Google Maps").left
+
+        fun assertRowsWhole(texts: List<String>) {
+            for (w in 200..412 step 2) {
+                compose.runOnUiThread { width = w }
+                compose.waitForIdle()
+                for (row in texts) {
+                    val layout = layoutOf(row)
+                    val input = layout.layoutInput
+                    val measurer = TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
+                    val rowWidthPx = with(input.density) { (w - 32).dp.toPx() }
+                    for (line in 0 until layout.lineCount - 1) {
+                        val start = layout.getLineStart(line)
+                        val end = layout.getLineEnd(line)
+                        if (!row[end - 1].isLetterOrDigit() || !row[end].isLetterOrDigit()) continue
+                        // Only a word wider than the whole row ("Booking.com" at 200 dp) may break.
+                        val wordStart = row.lastIndexOf(' ', end - 1) + 1
+                        val wordEnd = row.indexOf(' ', end).let { if (it < 0) row.length else it }
+                        val word = row.substring(wordStart, wordEnd)
+                        val wordPx = measurer.measure(word, input.style, softWrap = false, maxLines = 1).size.width
+                        assertTrue(
+                            "at $w dp '$row' breaks inside a word: '${row.substring(start, end)}' / " +
+                                "'${row.substring(end, layout.getLineEnd(line + 1))}'",
+                            wordPx > rowWidthPx,
+                        )
+                    }
+                }
+                // The section decides once, so its rows start at the same edge at every width.
+                val lefts = texts.map { bounds(it).left }
+                assertTrue("at $w dp the rows do not line up: $lefts", lefts.all { kotlin.math.abs(it - lefts.first()) < 0.5f })
+            }
+        }
+        assertRowsWhole(rows)
+        // On a phone the icon stays beside each row; at 200 dp it steps aside for "Tripadvisor".
+        assertEquals(phoneLeft, bounds("Search on Tripadvisor").left, 0.5f)
+        compose.runOnUiThread { width = 200 }
+        compose.waitForIdle()
+        assertTrue("at 200 dp the search icon steps aside", bounds("Search on Tripadvisor").left < phoneLeft)
+
+        compose.runOnUiThread { shownPage = pageOf("tourism/hotel") }
+        compose.waitForIdle()
+        assertRowsWhole(listOf("Search on Booking.com") + rows)
     }
 
     /** A place page for an OSM node with [facts] on its card, as [thePlacePagesFactsNeverStartALineWithTheDot] shows it. */
