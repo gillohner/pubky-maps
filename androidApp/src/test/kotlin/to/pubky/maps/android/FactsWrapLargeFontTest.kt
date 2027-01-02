@@ -534,6 +534,51 @@ class FactsWrapLargeFontTest {
     }
 
     @Test
+    fun aChargersLiveAvailabilityBreaksNoPlugNameInTheMiddle() {
+        showOsmPlacePage(
+            name = "Laadplein",
+            type = "Charging station",
+            category = "amenity/charging_station",
+            facts = mapOf("amenity" to "charging_station"),
+            chargerStatus =
+                LiveChargerStatus(
+                    stationId = "ev3",
+                    point = GeoPoint(52.5163, 13.3777),
+                    connectors =
+                        listOf(
+                            ChargerConnectorAvailability("chademo", "CCS, CHAdeMO", 4, 2, 150.0),
+                            ChargerConnectorAvailability("type2", "Type 2", 6, 0, 22.0),
+                        ),
+                    fetchedAtMs = 1_795_600_000_000L,
+                ),
+        )
+        compose.onNodeWithText("Live availability").assertExists()
+        // From a 200 dp split screen at 200 %: "CHAdeMO" never as "CHAde" / "MO". Where it would
+        // not fit beside the bolt, the rows drop it (the section's title says what they are).
+        for (w in 200..412 step 2) {
+            compose.runOnUiThread { width = w }
+            compose.waitForIdle()
+            // The page's coordinates row is not part of the section.
+            assertNoWordBreaksInTheMiddle(w, except = setOf("52.5163, 13.3777"))
+        }
+        val labelLeft = { text: String ->
+            compose
+                .onNodeWithText(text, useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.left
+        }
+        // Both rows together: with or without the bolt, their labels start at the same place.
+        compose.runOnUiThread { width = 200 }
+        compose.waitForIdle()
+        assertEquals(labelLeft("CCS, CHAdeMO 150\u00A0kW"), labelLeft("Type 2 22\u00A0kW"), 0.5f)
+        val narrowLeft = labelLeft("Type 2 22\u00A0kW")
+        compose.runOnUiThread { width = 412 }
+        compose.waitForIdle()
+        assertEquals(labelLeft("CCS, CHAdeMO 150\u00A0kW"), labelLeft("Type 2 22\u00A0kW"), 0.5f)
+        assertTrue("on a phone the bolt stands before the labels", labelLeft("Type 2 22\u00A0kW") > narrowLeft)
+    }
+
+    @Test
     fun aCampsitesVehicleLimitsKeepTheirUnits() {
         showOsmPlacePage(
             name = "Stellplatz am See",

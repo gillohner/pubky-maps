@@ -240,7 +240,9 @@ With Android's animations removed the sheet stands at each stop on the frame aft
    For EV charging stations inside the Netherlands, a **Live availability** section shows real-time
    available vs. total connectors per plug kind and power rating (from NDW Open Data, green when
    any connector of that group is free and red at 0, scaling its bolt icon with the font and moving
-   the count onto a second line below the plug label at large fonts or narrow widths), matched 1-to-1 against nearby OpenStreetMap
+   the count onto a second line below the plug label at large fonts or narrow widths; where a plug
+   name would not fit beside the bolt, as "CHAdeMO" at 200 % on a split screen, every row drops the
+   bolt so the names read whole and start together), matched 1-to-1 against nearby OpenStreetMap
    chargers (or reusing the resolved match from search so unmatched neighbors never grab a neighbor's
    station), with its checked timestamp (`Checked HH:mm`),
    an `"Old"` tag when the cached feed is more than 30 minutes old, and a link to NDW Open Data.

@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -161,6 +162,7 @@ import to.pubky.maps.ui.currentDistanceUnit
 import to.pubky.maps.ui.factsLine
 import to.pubky.maps.ui.keepFactSeparators
 import to.pubky.maps.ui.keepUnitSpaces
+import to.pubky.maps.ui.rememberLongestWordWidthPx
 import to.pubky.maps.ui.rememberSafeLinkOpener
 import to.pubky.maps.ui.successColor
 import to.pubky.maps.ui.unbrokenFact
@@ -1703,68 +1705,85 @@ private fun LiveAvailabilitySection(
         TextLinkStyles(
             style = SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline),
         )
-    Column {
-        SectionTitle("Live availability")
-        for (connector in status.connectors) {
-            val countColor = if (connector.available > 0) successColor else MaterialTheme.colorScheme.error
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = TouchTarget)
-                    .padding(horizontal = Space.lg, vertical = Space.xs)
-                    .semantics(mergeDescendants = true) {},
-                horizontalArrangement = Arrangement.spacedBy(Space.md),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextIcon(
-                    AppIcons.Bolt,
-                    contentDescription = null,
-                    size = LIVE_AVAILABILITY_ICON_SIZE,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                NoteWithAction(
-                    modifier = Modifier.weight(1f),
-                    note = {
-                        Text(
-                            keepUnitSpaces(connector.plugText()),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(end = Space.md),
-                        )
-                    },
-                    action = {
-                        Text(
-                            connector.availabilityText(),
-                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = countColor,
-                        )
-                    },
-                )
-            }
-        }
-        val footer =
-            buildAnnotatedString {
-                if (isOld) {
-                    withStyle(SpanStyle(color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)) {
-                        append("Old")
-                    }
-                    append(FACT_SEPARATOR)
+    val labelStyle = MaterialTheme.typography.bodyLarge
+    val labels = status.connectors.map { keepUnitSpaces(it.plugText()) }
+    val longestLabelWordPx = rememberLongestWordWidthPx(labels.map { it to labelStyle })
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val sectionPx = constraints.maxWidth
+        Column {
+            SectionTitle("Live availability")
+            // A plug name wider than the room beside the bolt ("CHAdeMO" at 200 % font on a split
+            // screen) would break inside itself; then every row drops the bolt, a decoration the
+            // section's title already says, so the labels keep one start and read whole. Each part
+            // is rounded as the row's layout rounds it.
+            val besideBoltPx =
+                with(LocalDensity.current) {
+                    sectionPx - 2 * Space.lg.roundToPx() - LIVE_AVAILABILITY_ICON_SIZE.roundToPx() - Space.md.roundToPx()
                 }
-                append("Checked $timeText$FACT_SEPARATOR")
-                if (safeSourceUrl != null) {
-                    withLink(LinkAnnotation.Url(safeSourceUrl, linkStyle) { openLink(safeSourceUrl) }) {
+            val showBolt = longestLabelWordPx <= besideBoltPx
+            status.connectors.forEachIndexed { index, connector ->
+                val countColor = if (connector.available > 0) successColor else MaterialTheme.colorScheme.error
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = TouchTarget)
+                        .padding(horizontal = Space.lg, vertical = Space.xs)
+                        .semantics(mergeDescendants = true) {},
+                    horizontalArrangement = Arrangement.spacedBy(Space.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showBolt) {
+                        TextIcon(
+                            AppIcons.Bolt,
+                            contentDescription = null,
+                            size = LIVE_AVAILABILITY_ICON_SIZE,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    NoteWithAction(
+                        modifier = Modifier.weight(1f),
+                        horizontalGap = Space.md,
+                        note = {
+                            Text(
+                                labels[index],
+                                style = labelStyle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        action = {
+                            Text(
+                                connector.availabilityText(),
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = countColor,
+                            )
+                        },
+                    )
+                }
+            }
+            val footer =
+                buildAnnotatedString {
+                    if (isOld) {
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)) {
+                            append("Old")
+                        }
+                        append(FACT_SEPARATOR)
+                    }
+                    append("Checked $timeText$FACT_SEPARATOR")
+                    if (safeSourceUrl != null) {
+                        withLink(LinkAnnotation.Url(safeSourceUrl, linkStyle) { openLink(safeSourceUrl) }) {
+                            append(status.sourceName)
+                        }
+                    } else {
                         append(status.sourceName)
                     }
-                } else {
-                    append(status.sourceName)
                 }
-            }
-        Text(
-            text = footer,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
-        )
+            Text(
+                text = footer,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.xs),
+            )
+        }
     }
 }
 
