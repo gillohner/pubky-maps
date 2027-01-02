@@ -33,6 +33,7 @@ import html
 import io
 import json
 import math
+import os
 import pathlib
 import re
 import sys
@@ -3471,15 +3472,43 @@ INPUT_FILE_OPTIONS = (
 )
 
 
+def _check_input_file(flag: str, missing: str, path: pathlib.Path) -> None:
+    """Refuses an input path that names no file: a folder is named as such, anything else as missing."""
+    if path.is_dir():
+        raise RuntimeError(f"{flag} is a folder, not a file: {path}")
+    if not path.exists():
+        raise RuntimeError(f"{missing}: {path}")
+
+
 def _check_output_file(option: str, path: pathlib.Path) -> None:
-    """Refuses an output path that can never be written: a folder, or one below a file."""
+    """Refuses an output path that can never be written.
+
+    That is a folder, a file that is not writable, a broken link whose target's folder is missing or not writable
+    (writing through the link creates the target, but not its folder), a path below a file or a broken link, or a
+    new path whose nearest existing folder is not writable (the writer creates the missing folders in it).
+    """
     flag = f"--{option.replace('_', '-')}"
     if path.is_dir():
         raise RuntimeError(f"{flag} is a folder, not a file: {path}")
+    if path.is_symlink() and not path.exists():
+        folder = path.resolve().parent
+        if not folder.is_dir():
+            raise RuntimeError(f"{flag} is a broken link into a folder that does not exist: {path}")
+        if not os.access(folder, os.W_OK | os.X_OK):
+            raise RuntimeError(f"{flag} lies in a folder that is not writable: {folder}")
+        return
+    if path.exists():
+        if not os.access(path, os.W_OK):
+            raise RuntimeError(f"{flag} is not writable: {path}")
+        return
     for parent in path.parents:
+        if parent.is_symlink() and not parent.exists():
+            raise RuntimeError(f"{flag} lies below a broken link: {path}")
         if parent.exists():
             if not parent.is_dir():
                 raise RuntimeError(f"{flag} lies below a file, not a folder: {path}")
+            if not os.access(parent, os.W_OK | os.X_OK):
+                raise RuntimeError(f"{flag} lies in a folder that is not writable: {parent}")
             return
 
 
@@ -3521,14 +3550,15 @@ def main(argv: list[str] | None = None) -> int:
     if not ref_arg:
         raise RuntimeError("Empty --reference-lez path; pass 'none' to disable reference checks")
     reference_path = None if ref_arg.lower() == "none" else pathlib.Path(ref_arg)
-    if reference_path is not None and (not reference_path.exists() or reference_path.is_dir()):
-        raise RuntimeError(f"Missing reference LEZ dataset: {reference_path}")
+    if reference_path is not None:
+        _check_input_file("--reference-lez", "Missing reference LEZ dataset", reference_path)
     if bool(args.fr_aires) != bool(args.fr_ids):
         raise RuntimeError("Pass --fr-aires and --fr-ids together, or neither to fetch the live French data")
     for option in INPUT_FILE_OPTIONS:
         path = getattr(args, option)
-        if path is not None and (not path.exists() or path.is_dir()):
-            raise RuntimeError(f"Missing --{option.replace('_', '-')} file: {path}")
+        if path is not None:
+            flag = f"--{option.replace('_', '-')}"
+            _check_input_file(flag, f"Missing {flag} file", path)
     # --write-cuts writes the cuts table instead of the dataset, so --out is checked only when it is written.
     if args.write_cuts:
         _check_output_file("write_cuts", args.write_cuts)
@@ -3542,8 +3572,7 @@ def main(argv: list[str] | None = None) -> int:
         motorways_json = validate_overpass_response(json.loads(args.motorways.read_text("utf-8")))
         cuts_by_prefix = None
     else:
-        if not args.cuts.exists() or args.cuts.is_dir():
-            raise RuntimeError(f"Missing checked-in motorway cuts file: {args.cuts}")
+        _check_input_file("--cuts", "Missing checked-in motorway cuts file", args.cuts)
         cuts_by_prefix, source_hashes = parse_excluded_cuts_table(args.cuts.read_text("utf-8"))
 
     uba_html = (

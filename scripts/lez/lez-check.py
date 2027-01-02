@@ -2173,6 +2173,7 @@ class BuildLezTests(unittest.TestCase):
     def test_main_refuses_bad_arguments_before_fetching_any_source(self) -> None:
         import contextlib
         import io
+        import os
         import re
         import tempfile
         from unittest import mock
@@ -2183,6 +2184,16 @@ class BuildLezTests(unittest.TestCase):
             missing = pathlib.Path(td) / "missing.json"
             motorways = pathlib.Path(td) / "motorways.json"
             motorways.write_text('{"elements": [{"type": "way", "id": 1}]}', encoding="utf-8")
+            broken_link = pathlib.Path(td) / "broken-link"
+            broken_link.symlink_to(pathlib.Path(td) / "gone" / "target")
+            read_only = pathlib.Path(td) / "read-only.tsv.gz"
+            read_only.write_bytes(b"")
+            read_only.chmod(0o444)
+            read_only_dir = pathlib.Path(td) / "read-only-dir"
+            read_only_dir.mkdir()
+            read_only_dir.chmod(0o555)
+            read_only_link = pathlib.Path(td) / "read-only-link"
+            read_only_link.symlink_to(read_only_dir / "target")
             bad_args = [
                 # A date that is no YYYY-MM-DD compares wrongly as a string: 2026/12/31 sorts after every ISO date.
                 (["--date", "2026/12/31"], "Invalid --date"),
@@ -2192,22 +2203,37 @@ class BuildLezTests(unittest.TestCase):
                 (["--date", "2026-12-31T00:00"], "Invalid --date"),
                 # A reference that is missing or a folder.
                 (["--reference-lez", str(missing)], "Missing reference LEZ dataset"),
-                (["--reference-lez", td], "Missing reference LEZ dataset"),
+                (["--reference-lez", td], "--reference-lez is a folder"),
                 # One of the two French files alone would silently fetch the live French data.
                 (["--reference-lez", "none", "--fr-aires", str(present)], "--fr-aires and --fr-ids"),
                 (["--reference-lez", "none", "--fr-ids", str(present)], "--fr-aires and --fr-ids"),
                 # A given input file that is missing fails before any other source is fetched.
                 (["--reference-lez", "none", "--es-atlas", str(missing)], "--es-atlas"),
-                (["--reference-lez", "none", "--overpass", td], "--overpass"),
+                (["--reference-lez", "none", "--overpass", td], "--overpass is a folder"),
                 (["--reference-lez", "none", "--write-cuts", str(pathlib.Path(td) / "cuts.tsv"), "--motorways", str(missing)], "--motorways"),
                 # An output that can never be written: a folder, or a path below a file.
                 (["--reference-lez", "none", "--out", td], "--out is a folder"),
                 (["--reference-lez", "none", "--out", str(present / "out.tsv.gz")], "--out lies below a file"),
                 (["--reference-lez", "none", "--write-cuts", td, "--motorways", str(motorways)], "--write-cuts is a folder"),
                 (["--reference-lez", "none", "--write-cuts", str(present / "a" / "cuts.tsv"), "--motorways", str(motorways)], "--write-cuts lies below a file"),
-                # A cuts table that is a folder.
-                (["--reference-lez", "none", "--cuts", td], "Missing checked-in motorway cuts file"),
+                # An output below a broken link, or a broken link into a missing folder: the writer cannot create either.
+                (["--reference-lez", "none", "--out", str(broken_link / "out.tsv.gz")], "--out lies below a broken link"),
+                (["--reference-lez", "none", "--out", str(broken_link)], "--out is a broken link into a folder that does not exist"),
+                # A cuts table that is missing or a folder.
+                (["--reference-lez", "none", "--cuts", str(missing)], "Missing checked-in motorway cuts file"),
+                (["--reference-lez", "none", "--cuts", td], "--cuts is a folder"),
             ]
+            if os.geteuid() != 0:
+                # Root writes anywhere, so these hold only for another user.
+                bad_args += [
+                    (["--reference-lez", "none", "--out", str(read_only)], "--out is not writable"),
+                    (["--reference-lez", "none", "--out", str(read_only_dir / "new" / "out.tsv.gz")], f"--out lies in a folder that is not writable: {read_only_dir}"),
+                    (["--reference-lez", "none", "--out", str(read_only_link)], f"--out lies in a folder that is not writable: {read_only_dir}"),
+                    (
+                        ["--reference-lez", "none", "--write-cuts", str(read_only_dir / "cuts.tsv"), "--motorways", str(motorways)],
+                        "--write-cuts lies in a folder that is not writable",
+                    ),
+                ]
             for argv, message in bad_args:
                 with self.subTest(argv=argv):
                     with (
@@ -2225,6 +2251,14 @@ class BuildLezTests(unittest.TestCase):
                 self.assertRaisesRegex(AssertionError, "fetched a source"),
             ):
                 build_lez.main(["--reference-lez", "none", "--fr-aires", "/dev/null", "--fr-ids", "/dev/null", "--out", str(pathlib.Path(td) / "out.tsv.gz")])
+            # A broken link whose target's folder exists can be written (that creates the target), so it passes too.
+            writable_link = pathlib.Path(td) / "writable-link"
+            writable_link.symlink_to(pathlib.Path(td) / "built.tsv.gz")
+            with (
+                mock.patch.object(build_lez, "http_get", side_effect=AssertionError("fetched a source")),
+                self.assertRaisesRegex(AssertionError, "fetched a source"),
+            ):
+                build_lez.main(["--reference-lez", "none", "--out", str(writable_link)])
 
     def test_checked_date_keeps_iso_dates_and_defaults_to_utc_today(self) -> None:
         import datetime as dt
